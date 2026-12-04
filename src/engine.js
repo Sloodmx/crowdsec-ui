@@ -1,6 +1,7 @@
 'use strict';
 // Gestion du moteur CrowdSec via cscli (socket Docker) : machines, bouncers, hub, simulation, console.
 // Les sorties de cscli varient selon les versions : tout est normalisé de façon défensive.
+const crypto = require('crypto');
 const C = require('./config');
 const docker = require('./docker');
 const { bad, withLock } = require('./util');
@@ -74,10 +75,11 @@ function date(v) {
   const d = typeof v === 'number' ? new Date(v < 1e12 ? v * 1000 : v) : new Date(String(v));
   return isNaN(d) || d.getUTCFullYear() < 2000 ? null : d.toISOString();
 }
-/** online < 5 min, stale < 24 h, offline sinon ; pending si non validée. */
-function liveness(iso, validated = true) {
+/** online < 5 min, stale < 24 h, offline otherwise; pending if not validated.
+ *  No heartbeat but some pushes: an API client (script, dashboard, this UI), not an agent. */
+function liveness(iso, validated = true, push = null) {
   if (validated === false) return 'pending';
-  if (!iso) return 'offline';
+  if (!iso) return push ? 'client' : 'offline';
   const age = Date.now() - Date.parse(iso);
   return age < 300000 ? 'online' : age < 86400000 ? 'stale' : 'offline';
 }
@@ -92,16 +94,19 @@ const osOf = o => str(pick(o, 'os')) || ([pick(o, 'osname', 'os_name', 'osName')
 function normMachine(m) {
   const validated = bool(pick(m, 'isValidated', 'is_validated', 'validated', 'IsValidated'));
   const lastHeartbeat = date(pick(m, 'last_heartbeat', 'lastHeartbeat', 'LastHeartbeat'));
+  const lastPush = date(pick(m, 'last_push', 'lastPush', 'LastPush'));
+  const name = str(pick(m, 'machineId', 'machine_id', 'machineID', 'MachineId', 'name', 'id'));
   return {
-    name: str(pick(m, 'machineId', 'machine_id', 'machineID', 'MachineId', 'name', 'id')),
+    name,
+    self: !!name && name === C.MACHINE_ID,
     ip: str(pick(m, 'ipAddress', 'ip_address', 'IpAddress', 'ip')),
     version: str(pick(m, 'version', 'Version')),
     os: osOf(m),
     lastHeartbeat,
-    lastPush: date(pick(m, 'last_push', 'lastPush', 'LastPush')),
+    lastPush,
     validated: validated !== false,
     authType: str(pick(m, 'auth_type', 'authType', 'AuthType')) || 'password',
-    status: liveness(lastHeartbeat, validated !== false),
+    status: liveness(lastHeartbeat, validated !== false, lastPush),
   };
 }
 function normBouncer(b) {
@@ -164,13 +169,31 @@ function cached(key, fn, ttl = 5000) {
 const locked = fn => withLock(LOCK, fn).finally(() => memo.clear());
 
 /* ---------- Machines ---------- */
-async function machinesNow() {
-  const r = await run(['machines', 'list', '-o', 'json']);
-  return { machines: asList(parseJson(r.stdout)).filter(x => x && typeof x === 'object').map(normMachine).filter(m => m.name) };
+/** Version of the local CrowdSec engine ("cscli version"), used as the reference to flag outdated agents. */
+function parseVersion(s) {
+  const m = clean(s).match(/^\s*version:\s*(v?\d+\.\d+\.\d+[\w.+-]*)/im) || clean(s).match(/\b(v\d+\.\d+\.\d+[\w.+-]*)/);
+  return m ? m[1] : null;
 }
+async function machinesNow() {
+  const [r, v] = await Promise.all([run(['machines', 'list', '-o', 'json']), run(['version']).catch(() => null)]);
+  return {
+    machines: asList(parseJson(r.stdout)).filter(x => x && typeof x === 'object').map(normMachine).filter(m => m.name),
+    engineVersion: v ? parseVersion((v.stdout || '') + '\n' + (v.stderr || '')) : null,
+  };
+}
+/** Random password for a new machine (64 chars, YAML-safe alphabet). */
+const machinePassword = () => crypto.randomBytes(48).toString('base64').replace(/[+/=]/g, '').slice(0, 64);
 function machineOp(b) {
-  const op = needOp(b.op, ['validate', 'delete']), name = needName(b.name);
+  const op = needOp(b.op, ['validate', 'delete', 'add']), name = needName(b.name);
   if (op === 'delete' && name === C.MACHINE_ID) throw bad('Impossible de supprimer la machine utilisée par cette interface');
+  if (op === 'add') {
+    return locked(async () => {
+      const password = machinePassword();
+      // -f /dev/null: never overwrite the CrowdSec container's credentials file; no --force (never overwrite an existing machine).
+      await run(['machines', 'add', name, '--password', password, '-f', '/dev/null']);
+      return { ok: 1, name, password };
+    });
+  }
   return locked(async () => ({ ok: 1, output: output(await run(['machines', op, name])) }));
 }
 
@@ -405,5 +428,5 @@ const consoleStatus = () => cached('console', consoleStatusNow);
 module.exports = {
   machines, machineOp, bouncers, bouncerOp, hub, hubItem, hubOp, reload, simulation, simulationOp, consoleStatus, consoleOp,
   // exportés pour les tests
-  _: { normMachine, normBouncer, hubState, parseSimText, parseConsoleText, extractKey, cliError },
+  _: { normMachine, normBouncer, parseVersion, hubState, parseSimText, parseConsoleText, extractKey, cliError },
 };
