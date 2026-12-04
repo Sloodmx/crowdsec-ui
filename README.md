@@ -37,7 +37,7 @@ A lightweight, self-hosted web dashboard for [CrowdSec](https://www.crowdsec.net
 - **Click to filter:** click a country, scenario, IP, AS or category on the dashboard to open the matching Alerts or Decisions view, already filtered.
 - **World map** (vector, no tiles, no API key):
   - countries shaded red by attack volume;
-  - animated arcs from each source IP to your server;
+  - a **timeline** under the map: each alert draws an arc from its source to your server at the moment it happened, then fades out. In *Live* mode new attacks appear as they arrive; press play to replay the selected period (15 s to 2 min), or drag the cursor over the activity histogram. Countries fill up as the replay advances. The trail length (how long an arc stays visible) is adjustable;
   - hover an arc for details (IP, country, AS, scenario, category, alert and decision counts, last seen), or click it to pin the details with *Inspect* and *Ban* actions;
   - a table of attacks for the selected time window under the map, filterable by clicking a country.
 - **Alerts:** a *Visualizer* panel with facets (source IP, source AS, country, scenario, machine, origin): one click includes a value, `−` excludes it. A query language is also available (`scenario:ssh AND country:CN OR as:ovh`), plus time-range chips, removable active-filter chips, group by IP, column sorting, pagination, and CSV / JSON export.
@@ -51,7 +51,7 @@ These pages need the Docker socket: they run `cscli` inside the CrowdSec contain
 - **Hub:** collections, parsers, scenarios, post-overflows, contexts and AppSec configs and rules, with search and status filters (installed, updates, tainted, local, available). Install, upgrade or remove items, update the hub index or upgrade everything. A detail drawer shows the description, labels (behaviour, MITRE ATT&CK, CVE, confidence), references, dependencies and the YAML source.
 - **Scenarios:** installed scenarios with their alert count, recent activity, last alert and simulation switch, including scenarios that only run on remote agents. Each scenario has a sheet with its recent alerts, top countries and IPs, and a link to all its alerts.
 - **Simulation & Console:** turn simulation mode on globally or per scenario, and manage the data shared with the CrowdSec Console (custom, manual, tainted, context, console management).
-- **Reload CrowdSec:** a banner appears when a change needs a reload, and reloads CrowdSec in one click (SIGHUP).
+- **Restart CrowdSec:** a banner appears when a change needs a restart, and restarts the CrowdSec container in one click (Docker restart API; the UI waits until it is running again).
 
 ### Response
 - **Quick ban:** from any IP, choose a preset duration (1h, 24h, 7d, 30d) or a custom one, a type (`ban`, `captcha`, `throttle`) and a reason.
@@ -271,7 +271,7 @@ All endpoints are under `/api` and require authentication: a session cookie (fro
 | GET / POST ✎ / DELETE ✎ | `/api/filters[?view=]` | Saved views `{name, view, q, opts, isDefault}` for `alr`, `dec`, `map` and `hs` (no `view` = all). |
 | GET / POST ✎ | `/api/engine/machines` | Log processors; operations `validate`, `delete`. |
 | GET / POST ✎ | `/api/engine/bouncers` | Remediation components; operations `add` (returns the API key once), `delete`. |
-| POST ✎ | `/api/engine/reload` | Reloads CrowdSec (SIGHUP to the CrowdSec container). |
+| POST ✎ | `/api/engine/reload` | Restarts the CrowdSec container (Docker `restart`, also starts it if it is stopped) and waits until it is running. |
 | GET | `/api/hub[?refresh=1]` | All hub items with their status (cached 60 s). |
 | GET | `/api/hub/item?type=&name=` | Item details: labels, references, dependencies, YAML. |
 | POST ✎ | `/api/hub` | Operations `update`, `upgrade`, `install`, `remove`. |
@@ -363,8 +363,8 @@ The LAPI was reached, but it rejected the credentials. Check, in order:
 ### Allowlist actions or Security Engine pages fail / "Docker socket not found"
 Mount `/var/run/docker.sock`, make sure `CROWDSEC_CONTAINER` matches the actual container name, and run the UI on the same host as the LAPI.
 
-### "Reload CrowdSec" restarts the container instead of reloading it
-The reload sends `SIGHUP` to the CrowdSec container's main process. The official `crowdsecurity/crowdsec` image runs CrowdSec as that process, so it reloads its configuration. With a custom entrypoint that does not `exec crowdsec`, the signal can stop the container; with `restart: unless-stopped` it simply restarts, which also applies the change.
+### "Restart CrowdSec" takes a few seconds
+Since v3.1.0 the button restarts the CrowdSec container through the Docker API instead of sending `SIGHUP`. Earlier versions could stop the container when CrowdSec was not its main process (the image's entrypoint script received the signal). The restart takes about 10 to 30 seconds; decisions and alerts are kept, and the UI reports the LAPI as unavailable until it is back. If the container is stopped, the Security Engines page offers *Start CrowdSec*.
 
 ### External blocklists are still visible
 Check which origins your decisions use:

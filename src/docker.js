@@ -119,16 +119,27 @@ async function cscliJson(args, { timeout = 60000 } = {}) {
   }
 }
 
-/** Recharge la configuration CrowdSec (SIGHUP au processus principal du conteneur). */
+/**
+ * Applique les changements de configuration en REDÉMARRANT le conteneur CrowdSec (API Docker « restart »).
+ * Un SIGHUP au processus principal ne marche que si CrowdSec est le PID 1 : avec un script de démarrage,
+ * le signal arrêtait le conteneur. « restart » fonctionne dans tous les cas, et relance aussi un conteneur arrêté.
+ * Attend ensuite (max 60 s) que le conteneur tourne de nouveau.
+ */
 async function reload() {
   needSocket();
-  const r = await dk('POST', cpath('/kill?signal=SIGHUP'), null, 10000).catch(e => { e.status = 502; throw e; });
+  const r = await dk('POST', cpath('/restart?t=20'), null, 60000).catch(e => { e.status = 502; throw e; });
   if (r.code !== 204 && r.code !== 200) {
     let m = '';
     try { m = JSON.parse(r.body).message || ''; } catch { m = r.body.toString().slice(0, 200); }
-    throw bad(`Rechargement de CrowdSec impossible (HTTP ${r.code}) ${m}`.trim(), 502);
+    throw bad(`Redémarrage de CrowdSec impossible (HTTP ${r.code}) ${m}`.trim(), 502);
   }
-  return { ok: 1 };
+  const t0 = Date.now();
+  while (Date.now() - t0 < 60000) {
+    const j = await dk('GET', cpath('/json'), null, 5000).then(x => (x.code === 200 ? JSON.parse(x.body) : null)).catch(() => null);
+    if (j?.State?.Running && !j.State.Restarting) { health.at = 0; return { ok: 1, restarted: true, startedAt: j.State.StartedAt || null }; }
+    await new Promise(res => setTimeout(res, 1000));
+  }
+  throw bad('CrowdSec ne redémarre pas : vérifie « docker logs ' + C.CROWDSEC_CONTAINER + ' »', 502);
 }
 
 /**

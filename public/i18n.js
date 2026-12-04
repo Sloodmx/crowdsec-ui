@@ -24,7 +24,10 @@
     'Bans actifs par type/origine': 'Active bans by type/origin', 'Alertes par heure du jour (UTC)': 'Alerts by hour of day (UTC)', 'Aucune donnée': 'No data',
     'alertes': 'alerts', 'alerte': 'alert', 'alerte(s)': 'alert(s)', 'Cliquer pour filtrer': 'Click to filter', 'Affichage limité aux 50 000 premières décisions : les external blocklists en contiennent davantage.': 'Showing the first 50,000 decisions only: external blocklists contain more.', 'masquées': 'hidden',
     // Carte
-    'Serveur': 'Server', 'Arcs = attaques récentes': 'Arcs = recent attacks', 'Position du serveur indisponible': 'Server location unavailable', 'Position du serveur indisponible (accès Internet requis).': 'Server location unavailable (Internet access required).',
+    'Serveur': 'Server', 'Arcs = attaques récentes': 'Arcs = recent attacks', 'Un arc apparaît à l\'heure de chaque alerte (barre de temps).': 'An arc appears at the time of each alert (timeline).',
+    'Barre de temps': 'Timeline', 'Relire la période': 'Replay the period', 'Pause': 'Pause', 'Direct': 'Live', 'En direct': 'Live', 'Suivre les attaques en temps réel': 'Follow attacks in real time',
+    'Position dans le temps': 'Position in time', 'Durée de la relecture': 'Replay duration', 'Relecture 15 s': 'Replay 15 s', 'Relecture 30 s': 'Replay 30 s', 'Relecture 1 min': 'Replay 1 min', 'Relecture 2 min': 'Replay 2 min',
+    'Durée d\'affichage des arcs': 'How long arcs stay visible', 'Traînée courte': 'Short trail', 'Traînée moyenne': 'Medium trail', 'Traînée longue': 'Long trail', 'arcs': 'arcs', 'Position du serveur indisponible': 'Server location unavailable', 'Position du serveur indisponible (accès Internet requis).': 'Server location unavailable (Internet access required).',
     'Chargement de la carte…': 'Loading map…', 'Carte indisponible': 'Map unavailable', 'D3/topojson n\'a pas pu être chargé (CDN inaccessible).': 'D3/topojson could not be loaded (CDN unreachable).', 'Carte mondiale des attaques': 'World attack map',
     'Infos au survol des arcs': 'Arc info on hover', 'Attaques de la période': 'Attacks in period', 'Filtrer : IP, pays, AS, scénario…': 'Filter: IP, country, AS, scenario…',
     'Volume d\'attaques': 'Attack volume', 'Faible': 'Low', 'Élevé': 'High', 'Catégorie': 'Category', 'Dernière vue': 'Last seen', 'Décisions actives': 'Active decisions', 'Inspecter': 'Inspect', 'banni': 'banned',
@@ -151,7 +154,7 @@
     ['En-tête réservé : ', 'Reserved header: '], ["Nom d'en-tête invalide : ", 'Invalid header name: '], ["Valeur d'en-tête invalide : ", 'Invalid header value: '],
     ['Réponse trop volumineuse', 'Response too large'], ['Allowlists indisponibles : ', 'Allowlists unavailable: '], ['Dédoublonnage LAPI : ', 'LAPI deduplication: '],
     ['Conteneur ', 'Container '], ['Ban refusé : cette IP ou plage contient votre propre adresse', 'Ban refused: this IP or range contains your own address'], ['Ban refusé', 'Ban refused'],
-    ['Rechargement de CrowdSec impossible', 'Could not reload CrowdSec'],
+    ['Redémarrage de CrowdSec impossible', 'Could not restart CrowdSec'], ['CrowdSec ne redémarre pas : vérifie', 'CrowdSec does not come back up: check'],
   ];
   function tr(m) {
     m = String(m ?? '');
