@@ -1,5 +1,6 @@
 'use strict';
 // Client LAPI CrowdSec : authentification machine (login partagé), cache des données, état de santé.
+const net = require('net');
 const C = require('./config');
 const { bad, isIpOrCidr, validDuration, cleanText, redact } = require('./util');
 
@@ -241,24 +242,54 @@ async function getAlert(id) {
   return { id: a.id, scenario: a.scenario, message: a.message, machine: a.machine_id, at: a.created_at || a.start_at, simulated: a.simulated, source: a.source, events: (a.events || []).slice(0, 50), decisions: a.decisions };
 }
 
-/** Décisions actives (toutes origines) qui couvrent une IP ou une plage. */
+/** Vrai si la décision `v` (IP ou CIDR) couvre l'IP / la plage demandée `q`. IPv4 et IPv6. */
+function covers(v, q) {
+  if (!v || !q) return false;
+  if (v === q) return true;
+  const [qa] = q.split('/'), tq = net.isIP(qa);
+  if (!v.includes('/') || !tq) return false;
+  const [va, vm] = v.split('/'), tv = net.isIP(va);
+  if (tv !== tq) return false;
+  try { const bl = new net.BlockList(); bl.addSubnet(va, +vm, tv === 6 ? 'ipv6' : 'ipv4'); return bl.check(qa, tq === 6 ? 'ipv6' : 'ipv4'); } catch { return false; }
+}
+
+/**
+ * Fiche IP : uniquement les décisions qui couvrent cette IP (le LAPI peut renvoyer des alertes « conteneur »,
+ * ex. CAPI, avec des milliers d'autres décisions), et pays / AS lus sur une alerte dont la source est bien cette IP.
+ * Si le LAPI ne connaît pas l'IP, repli sur une géolocalisation ipwho.is (mise en cache).
+ */
 async function ipInfo(ip) {
   ip = String(ip ?? '').trim();
   if (!isIpOrCidr(ip)) throw bad('IP invalide');
   const q = (ip.includes('/') ? 'range=' : 'ip=') + encodeURIComponent(ip);
   const [act, hist] = await Promise.allSettled([
     lapi(`/v1/alerts?${q}&has_active_decision=true&limit=100`),
-    lapi(`/v1/alerts?${q}&limit=50`),
+    lapi(`/v1/alerts?${q}&limit=100`),
   ]);
-  const decisions = [];
-  for (const x of act.status === 'fulfilled' ? act.value || [] : []) for (const k of x.decisions || []) {
-    if (k.simulated || String(k.duration).startsWith('-')) continue;
-    decisions.push({ id: k.id, value: k.value, type: k.type, scenario: k.scenario, origin: k.origin, duration: k.duration, at: x.created_at || x.start_at });
+  const A = act.status === 'fulfilled' ? act.value || [] : [], H = hist.status === 'fulfilled' ? hist.value || [] : [];
+  const srcIs = x => { const v = x.source?.ip || x.source?.value; return v === ip || (x.source?.range && covers(x.source.range, ip)); };
+
+  const seen = new Set(), decisions = [];
+  for (const x of A) for (const k of x.decisions || []) {
+    if (k.simulated || String(k.duration).startsWith('-') || seen.has(k.id) || !covers(k.value, ip)) continue;
+    seen.add(k.id);
+    decisions.push({ id: k.id, value: k.value, type: k.type, scenario: k.scenario, origin: k.origin, duration: k.duration, at: x.created_at || x.start_at, ext: alertKind(x) !== 'local' ? 1 : 0 });
   }
-  const alerts = (hist.status === 'fulfilled' ? hist.value || [] : []).map(x => ({ id: x.id, at: x.created_at || x.start_at, scenario: x.scenario, m: x.machine_id }))
+  decisions.sort((a, b) => a.ext - b.ext || Date.parse(b.at) - Date.parse(a.at));
+
+  const aseen = new Set();
+  const alerts = [...H, ...A].filter(x => srcIs(x) && !aseen.has(x.id) && aseen.add(x.id))
+    .map(x => ({ id: x.id, at: x.created_at || x.start_at, scenario: x.scenario, m: x.machine_id }))
     .sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).slice(0, 20);
-  const src = (act.status === 'fulfilled' && act.value?.[0]?.source) || (hist.status === 'fulfilled' && hist.value?.[0]?.source) || {};
-  return { ip, cn: src.cn, as: src.as_name, asn: src.as_number, range: src.range, decisions, alerts };
+
+  const own = [...H, ...A].filter(srcIs);
+  const src = own.find(x => x.source?.cn || x.source?.as_name)?.source || own[0]?.source || {};
+  const out = { ip, cn: src.cn, as: src.as_name, asn: src.as_number, range: src.range, decisions, alerts, geo: 'crowdsec' };
+  if (!out.cn && !out.as && !ip.includes('/')) {
+    const g = await require('./geo').lookupIp(ip).catch(() => null);
+    if (g) Object.assign(out, { cn: g.cc, as: g.as, asn: g.asn, geo: 'ipwho.is' });
+  }
+  return out;
 }
 
 module.exports = { login, lapi, lapiAlerts, getData, startWarm, clearCache, isCapi, isExternal, alertKind, EXT_SCEN, nullIp, ban, unbanValue, deleteDecision, deleteAlert, getAlert, ipInfo, health };

@@ -31,6 +31,18 @@ try {
     STATIC.set('/' + f, { type: MIME[ext], body, gz: zlib.gzipSync(body), etag: '"' + crypto.createHash('sha1').update(body).digest('hex').slice(0, 16) + '"' });
   }
 } catch (e) { console.error('public/ introuvable :', e.message); }
+/* Version + anti-cache : index.html référence app.js?v=<empreinte>, donc tout nouveau déploiement
+   force le navigateur à recharger les scripts et la feuille de style. */
+const VERSION = '2.1.4';
+(() => {
+  const idx = STATIC.get('/index.html');
+  if (!idx) return;
+  let html = idx.body.toString('utf8');
+  for (const f of ['/app.css', '/i18n.js', '/app.js']) { const a = STATIC.get(f); if (a) html = html.split(`"${f}"`).join(`"${f}?v=${a.etag.slice(1, 9)}"`); }
+  html = html.replace('</head>', `<meta name="app-version" content="${VERSION}">\n</head>`);
+  const body = Buffer.from(html);
+  STATIC.set('/index.html', { ...idx, body, gz: zlib.gzipSync(body), etag: '"' + crypto.createHash('sha1').update(body).digest('hex').slice(0, 16) + '"' });
+})();
 
 const SEC_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
@@ -90,7 +102,7 @@ async function health(ro) {
   const d = await docker.check();
   const bv = blocklists.last();
   return {
-    ok: 1, ro,
+    ok: 1, ro, version: VERSION,
     lapi: { ...lapi.health },
     docker: { ...d, socket: docker.socketExists() },
     stats: { ...stats.health },
@@ -186,7 +198,7 @@ http.createServer(async (req, res) => {
     send(res, status, { error: internal ? 'Erreur interne (voir les logs du conteneur)' : redact(e.message) });
   }
 }).listen(C.PORT, () => {
-  console.log('crowdsec-ui sur :' + C.PORT + (C.RO ? ' (lecture seule)' : ''));
+  console.log('crowdsec-ui v' + VERSION + ' sur :' + C.PORT + (C.RO ? ' (lecture seule)' : ''));
   setTimeout(async () => {
     try { await lapi.login(); console.log('LAPI OK : ' + C.LAPI_URL + ' (machine ' + C.MACHINE_ID + ')'); }
     catch (e) { console.error('LAPI KO : ' + e.message); }

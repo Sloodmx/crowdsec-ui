@@ -12,7 +12,6 @@ services:
       LAPI_URL: "http://192.168.0.X:8080"             # LAPI du Pi5
       MACHINE_ID: "webui"
       MACHINE_PASSWORD: "change-moi"
-      # LAPI_USER_AGENT: "curl/8.14.1"                # certains proxys/LAPI filtrent le User-Agent
       AUTH_USER: "admin"
       AUTH_PASS: "change-moi-aussi"
       # LAPI_BOUNCER_KEY: ""                          # optionnel : dédoublonnage des blocklists vs décisions existantes (cscli bouncers add blocklist-import)

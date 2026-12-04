@@ -333,6 +333,7 @@ async function loadHealth() {
   try {
     const h = await api('GET', '/api/health');
     document.body.classList.toggle('ro', !!h.ro);
+    if (h.version) { const v = $('#appVer'); if (v) v.textContent = 'v' + h.version; }
     hset('#hLapi', h.lapi.ok === false ? 'err' : h.lapi.ok ? 'ok' : '', h.lapi.ok === false ? t('erreur') : h.lapi.fetchMs ? (h.lapi.fetchMs / 1000).toFixed(1) + ' s' : h.lapi.at ? ago(h.lapi.at) : '…', h.lapi.err || (h.lapi.fetchMs ? T('Durée du dernier chargement complet depuis le LAPI', 'Last full LAPI load time') : ''));
     hset('#hDocker', h.docker.ok ? 'ok' : 'err', h.docker.ok ? 'OK' : h.docker.socket ? t('erreur') : t('absent'), h.docker.err || '');
     hset('#hStats', h.stats.ok === false ? 'err' : h.stats.last ? 'ok' : '', h.stats.last ? ago(h.stats.last) : t('jamais'), h.stats.err || '');
@@ -495,7 +496,7 @@ async function alQuickDlg(ip) {
 const infoCell = (l, v) => `<div><div class="il">${t(l)}</div><div class="iv">${v}</div></div>`;
 function decisionsBlock(info) {
   return `<div class="md-section"><h4>${t('Décisions actives sur cette IP')}</h4>${info?.decisions?.length
-    ? `<div class="tw"><table><tr><th>${t('Valeur')}</th><th>${t('Type')}</th><th>${t('Origine')}</th><th>${t('Scénario')}</th><th>${t('Date du ban')}</th><th>${t('Durée restante')}</th><th></th></tr>${info.decisions.map(d => `<tr><td class="ip">${esc(d.value)}</td><td>${dtag(d)}</td><td>${esc(d.origin)}</td><td>${esc(d.scenario)}</td><td>${fd(d.at)}</td><td title="${esc(d.duration)}">${fmtDur(d.duration)}</td><td class="n"><button class="xs w" data-undec="${d.id}|${esc(d.value)}">${t('Débannir')}</button></td></tr>`).join('')}</table></div>`
+    ? `<div class="tw"><table><tr><th>${t('Valeur')}</th><th>${t('Type')}</th><th>${t('Origine')}</th><th>${t('Scénario')}</th><th>${t('Date du ban')}</th><th>${t('Durée restante')}</th><th></th></tr>${info.decisions.map(d => `<tr><td class="ip">${esc(d.value)}</td><td>${dtag(d)}</td><td>${esc(d.origin)}${d.ext ? ' <span class="badge sim">ext</span>' : ''}</td><td>${esc(d.scenario)}</td><td>${fd(d.at)}</td><td title="${esc(d.duration)}">${fmtDur(d.duration)}</td><td class="n"><button class="xs w" data-undec="${d.id}|${esc(d.value)}">${t('Débannir')}</button></td></tr>`).join('')}</table></div>`
     : `<div class="empty" style="padding:10px">${t('Aucune décision active')}</div>`}</div>`;
 }
 const ipActions = ip => `<button data-copy="${esc(ip)}">${ICO.copy} ${t('Copier l\'IP')}</button><button class="w" data-alq="${esc(ip)}">${t('Ajouter à l\'allowlist')}</button><button class="red w" data-qban="${esc(ip)}">${t('Bannir')}</button>`;
@@ -506,7 +507,8 @@ async function ipDlg(ip) {
   try { info = await api('GET', '/api/ipinfo?ip=' + encodeURIComponent(ip)); } catch (e) { info = { decisions: [], alerts: [], err: e.message }; }
   if (!mdOpen()) return;
   $('#mdb').innerHTML = `<h3 id="mdTitle" class="ip">${esc(ip)} <button class="xs copy-btn" data-copy="${esc(ip)}" aria-label="${t('Copier l\'IP')}">${ICO.copy}</button></h3>
-    <div class="info-grid">${infoCell('Pays', cc(info.cn))}${infoCell('AS', esc(info.as || '-'))}${infoCell('Plage', `<span class="ip">${esc(info.range || '-')}</span>`)}</div>
+    <div class="info-grid">${infoCell('Pays', cc(info.cn))}${infoCell('AS', esc(info.as || '-') + (info.asn ? ` <span class="tx-muted">AS${esc(info.asn)}</span>` : ''))}${infoCell('Plage', `<span class="ip">${esc(info.range || '-')}</span>`)}</div>
+    ${info.geo === 'ipwho.is' ? `<p class="help" style="margin-top:-6px">${t('Pays et AS fournis par ipwho.is (IP inconnue des alertes CrowdSec).')}</p>` : ''}
     ${info.err ? `<div class="alert-warn">${esc(info.err)}</div>` : ''}${decisionsBlock(info)}
     <div class="md-section"><h4>${t('Alertes récentes de cette IP')}</h4>${info.alerts?.length ? `<div class="tw"><table><tr><th>#</th><th>${t('Date')}</th><th>${t('Scénario')}</th><th>${t('Machine')}</th></tr>${info.alerts.map(a => `<tr data-ad="${a.id}" tabindex="0"><td class="tx-muted">${a.id}</td><td>${fd(a.at)}</td><td>${esc(a.scenario)}</td><td>${esc(a.m)}</td></tr>`).join('')}</table></div>` : `<div class="empty" style="padding:10px">${t('Aucune alerte')}</div>`}</div>
     <div class="md-actions"><button data-md="no">${t('Fermer')}</button>${ipActions(ip)}</div>`;
@@ -699,15 +701,38 @@ function aggregateByIp(A) {
   return [...m.values()];
 }
 const cssVar = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+/*
+ * Choroplèthe en 6 paliers de rouge nettement distincts.
+ * Les seuils sont calculés par quantiles sur le nombre d'alertes par pays : chaque palier regroupe
+ * une part comparable des pays touchés, donc les écarts restent visibles même si un pays domine.
+ */
+const RAMP = {
+  dark: ['#5a1f26', '#8a1f28', '#b8232b', '#e0332f', '#ff6a5a', '#ffb8aa'],
+  light: ['#fde4e1', '#f9b4ab', '#f27b6e', '#dc3b32', '#a71d1d', '#5e0b0b'],
+};
+function mapScale() {
+  const ramp = RAMP[document.documentElement.dataset.th === 'light' ? 'light' : 'dark'];
+  const vals = MAP.featCount.filter(n => n > 0).sort((a, b) => a - b);
+  if (!vals.length) return { color: () => '', steps: [] };
+  // Seuils uniques par quantiles (log pour lisser les très grands écarts).
+  const qs = [];
+  for (let k = 1; k < ramp.length; k++) qs.push(d3.quantileSorted(vals, k / ramp.length));
+  const th = [...new Set(qs.map(Math.round))].filter(v => v > vals[0] && v <= vals[vals.length - 1]);
+  const colors = ramp.slice(ramp.length - th.length - 1);   // utilise les paliers les plus contrastés quand il y a peu de seuils
+  const color = n => colors[d3.bisectRight(th, n)];
+  const bounds = [vals[0], ...th];
+  const steps = colors.map((c, i) => ({ c, from: bounds[i], to: i < th.length ? th[i] - 1 : vals[vals.length - 1] }));
+  return { color, steps };
+}
 function mapColorize() {
-  if (!MAP.svg) return;
-  const land = cssVar('--map-land') || '#1a2430', hot = document.documentElement.dataset.th === 'light' ? '#b91c1c' : '#ef4444';
-  const ip = d3.interpolateRgb(land, hot), mx = Math.max(1, ...MAP.counts.values());
+  if (!MAP.svg || !MAP.featCount) return;
+  const { color, steps } = mapScale();
   MAP.gC.selectAll('path').each(function (f, i) {
     const n = MAP.featCount[i] || 0;
-    this.style.fill = n ? ip(0.18 + 0.82 * Math.sqrt(n / mx)) : '';
+    this.style.fill = n ? color(n) : '';
   });
-  $('#lgScale') && ($('#lgScale').style.background = `linear-gradient(90deg, ${ip(0.18)}, ${hot})`);
+  const el = $('#lgSteps');
+  if (el) el.innerHTML = steps.map(s => `<span class="step"><i style="background:${s.c}"></i><small>${s.from === s.to || s.to < s.from ? fmt(s.from) : fmt(s.from) + '–' + fmt(s.to)}</small></span>`).join('');
 }
 async function renderMap() {
   if (tab !== 'map') return;
@@ -744,25 +769,36 @@ async function renderMap() {
     MAP.srcs = aggregateByIp(A).filter(hasGeo).sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).slice(0, 140);
     if (srv) {
       const sp = MAP.proj([srv.lon, srv.lat]);
-      const arcPath = d3.geoPath(MAP.proj);
+      /** Courbe quadratique bombée vers le haut, hauteur proportionnelle à la distance, bornée au cadre. */
+      const flatArc = (a, b) => {
+        if (!a || !b || !a.every(Number.isFinite)) return null;
+        const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
+        if (len < 1) return null;
+        let nx = -dy / len, ny = dx / len;            // normale à la corde
+        if (ny > 0) { nx = -nx; ny = -ny; }           // toujours vers le haut
+        const lift = Math.min(len * 0.28, 160);
+        const cx = Math.min(Math.max((a[0] + b[0]) / 2 + nx * lift, 4), W - 4);
+        const cy = Math.min(Math.max((a[1] + b[1]) / 2 + ny * lift, 4), H - 4);
+        return `M${a[0].toFixed(1)},${a[1].toFixed(1)}Q${cx.toFixed(1)},${cy.toFixed(1)} ${b[0].toFixed(1)},${b[1].toFixed(1)}`;
+      };
       let anim = 0;
       MAP.srcs.forEach((s, k) => {
-        // Grand cercle tracé par d3 : découpé proprement à l'antiméridien (Australie, Japon, Nouvelle-Zélande…).
+        // Arc en courbe de Bézier dans le plan de la carte : il reste toujours à l'intérieur du cadre
+        // (pas de passage par le bord ni de retour par l'autre côté pour l'Australie, le Japon…).
         const color = COL[s.cat] || '#f87171';
-        const d = arcPath({ type: 'LineString', coordinates: [[+s.lon, +s.lat], [srv.lon, srv.lat]] });
+        const d = flatArc(MAP.proj([+s.lon, +s.lat]), sp);
         if (!d) return;
         MAP.gA.append('path').attr('class', 'arc').attr('data-k', k).attr('d', d).attr('stroke', color).attr('stroke-width', Math.min(1 + Math.log2(s.n), 3)).attr('stroke-opacity', .45);
         MAP.gA.append('path').attr('class', 'arc-hit').attr('data-k', k).attr('d', d);
-        if (anim < 24 && !RM && d.indexOf('M', 1) < 0) { const dot = MAP.gA.append('circle').attr('r', 2.4).attr('fill', color).attr('opacity', .95).attr('pointer-events', 'none'); dot.append('animateMotion').attr('dur', (1.8 + Math.random() * 2.2).toFixed(2) + 's').attr('repeatCount', 'indefinite').attr('path', d); anim++; }
+        if (anim < 24 && !RM) { const dot = MAP.gA.append('circle').attr('r', 2.4).attr('fill', color).attr('opacity', .95).attr('pointer-events', 'none'); dot.append('animateMotion').attr('dur', (1.8 + Math.random() * 2.2).toFixed(2) + 's').attr('repeatCount', 'indefinite').attr('path', d); anim++; }
       });
       // Marqueur serveur sans libellé de ville (nom accessible via <title>).
       const halo = MAP.gS.append('circle').attr('class', 'srv-halo').attr('cx', sp[0]).attr('cy', sp[1]).attr('r', 10);
       if (!RM) halo.append('animate').attr('attributeName', 'r').attr('values', '8;16;8').attr('dur', '2.4s').attr('repeatCount', 'indefinite');
       MAP.gS.append('circle').attr('class', 'srv-core').attr('cx', sp[0]).attr('cy', sp[1]).attr('r', 4.5).append('title').text(t('Serveur'));
     } else el.querySelector('.map-hint') || el.insertAdjacentHTML('beforeend', `<div class="map-hint">${t('Position du serveur indisponible (accès Internet requis).')}</div>`);
-    const mx = Math.max(0, ...MAP.counts.values());
     $('#lg').innerHTML = Object.entries(COL).map(([k, c]) => `<span><b style="background:${c}"></b>${k}</span>`).join('') + `<span><b class="srv"></b>${t('Serveur')}</span>`
-      + `<span class="scale">${t('Volume d\'attaques')} : ${t('Faible')} <i id="lgScale"></i> ${t('Élevé')} (${fmt(mx)})</span><span class="ml-auto">${t('Arcs = attaques récentes')} · ${t('Cliquer sur un arc pour l\'épingler.')}</span>`;
+      + `<span class="scale">${t('Volume d\'attaques')} (${t('alertes')}) : <span id="lgSteps" class="steps"></span></span><span class="ml-auto">${t('Arcs = attaques récentes')} · ${t('Cliquer sur un arc pour l\'épingler.')}</span>`;
     mapColorize();
     if (MAP.pinned) pinArc(MAP.srcs.findIndex(s => s.ip === MAP.pinned));
   } catch (e) { if (seq === mapSeq) el.innerHTML = `<div class="alert-warn map-err">${t('Carte indisponible')} : ${esc(e.message)}</div>`; }

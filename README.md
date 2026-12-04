@@ -123,7 +123,7 @@ All settings are environment variables. Only the LAPI credentials are mandatory.
 | `LAPI_URL` | `http://crowdsec:8080` | CrowdSec Local API URL. |
 | `MACHINE_ID` | (none, required) | Machine name registered with `cscli machines add`. |
 | `MACHINE_PASSWORD` | (none, required) | Password of that machine. |
-| `LAPI_USER_AGENT` | `curl/8.14.1` | User-Agent sent to the LAPI (some proxies filter it). |
+| `LAPI_USER_AGENT` | `curl/8.23.0` | User-Agent sent to the LAPI (some proxies filter it). |
 | `LAPI_BOUNCER_KEY` | (none) | Optional bouncer key (`cscli bouncers add blocklist-import`). Used to skip IPs that are already banned during blocklist imports. |
 | `AUTH_USER` / `AUTH_PASS` | (none) | Admin account (HTTP Basic). If `AUTH_USER` is empty, the UI is unauthenticated. |
 | `READONLY_USER` / `READONLY_PASS` | (none) | Optional read-only account. |
