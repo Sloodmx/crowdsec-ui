@@ -1,0 +1,25 @@
+services:
+  crowdsec-ui:
+    build: .
+    container_name: crowdsec-ui
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./data:/data                                  # domaines DDNS suivis
+      - /var/run/docker.sock:/var/run/docker.sock     # requis pour modifier les allowlists (cscli)
+    environment:
+      LAPI_URL: "http://192.168.0.X:8080"             # LAPI du Pi5
+      MACHINE_ID: "webui"
+      MACHINE_PASSWORD: "change-moi"
+      AUTH_USER: "admin"
+      AUTH_PASS: "change-moi-aussi"
+      # LAPI_BOUNCER_KEY: ""                          # optionnel : dédoublonnage des blocklists vs décisions existantes (cscli bouncers add blocklist-import)
+      CROWDSEC_CONTAINER: "crowdsec"                  # nom du conteneur CrowdSec (LAPI)
+      READ_ONLY: "false"                              # true = aucune modification possible
+      # READONLY_USER: "viewer"                       # compte lecture seule (avec READONLY_PASS)
+      # READONLY_PASS: "change-moi"
+      STATS_DAYS: "90"                                # rétention de l'historique (jours)
+      AUDIT_FILE: "/data/audit.log"                   # journal des actions (ban, unban, allowlist…)
+      DDNS_INTERVAL: "300"                            # secondes entre chaque résolution DNS
+      METRICS_URLS: "Pi5=http://192.168.0.X:6060/metrics;TrueNAS=http://192.168.0.Y:6060/metrics;Oracle VPS=http://10.0.0.Z:6060/metrics"

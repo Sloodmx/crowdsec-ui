@@ -1,0 +1,199 @@
+<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CrowdSec UI</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+:root{--bg:#0b1020;--card:#131a2e;--bd:#25304d;--tx:#e6e9f2;--mu:#8b95b0;--ac:#f5b700}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--tx);font:14px system-ui,sans-serif}
+header{display:flex;gap:12px;align-items:center;padding:12px 20px;border-bottom:1px solid var(--bd);flex-wrap:wrap}
+h1{font-size:18px;margin:0 12px 0 0}button,select,input{background:var(--card);color:var(--tx);border:1px solid var(--bd);border-radius:8px;padding:6px 12px;font:inherit}
+button{cursor:pointer}button.on{background:var(--ac);color:#000;border-color:var(--ac)}button.red{border-color:#e5484d;color:#ff8085}
+main{padding:20px;max-width:1400px;margin:auto}.grid{display:grid;gap:14px}.k{grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}.g2{grid-template-columns:repeat(auto-fit,minmax(340px,1fr));margin-top:14px}
+.c{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:14px}.c h3{margin:0 0 10px;font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--mu)}
+.big{font-size:28px;font-weight:700}.row{display:flex;justify-content:space-between;gap:8px;padding:3px 0;position:relative}.row i{position:absolute;left:0;bottom:0;height:2px;background:var(--ac);opacity:.5}
+table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:6px 8px;border-bottom:1px solid var(--bd)}th{color:var(--mu);font-weight:500}
+.leaflet-container{background:#050814}.lg span{margin-right:14px}.lg b{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:5px}
+.hide{display:none}[data-th=light]{--bg:#f4f6fb;--card:#fff;--bd:#d9deea;--tx:#1a2036;--mu:#5b6684}#md{position:fixed;inset:0;background:#000a;display:flex;align-items:center;justify-content:center;z-index:999}#md>div{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:18px;max-width:760px;width:94%;max-height:86vh;overflow:auto}tr[data-ad]{cursor:pointer}tr[data-ad]:hover{background:#ffffff0a}#msg{color:#ff8085;padding:0 20px}
+</style></head><body>
+<header><h1>🛡️ CrowdSec UI</h1>
+<button data-t="dash" class="on">Stats</button><button data-t="map">Attack Map</button><button data-t="dec">Bans</button><button data-t="alr">Alertes</button><button data-t="al">Allowlists</button><button data-t="hs">Historique</button><button data-t="mt">Métriques</button><button data-t="nf">Notifications</button><button data-t="bl">Blocklists</button>
+<span style="flex:1"></span><select id="rg"><option value="1">1 h</option><option value="24">24 h</option><option value="48" selected>48 h</option><option value="168">7 j</option><option value="720">30 j</option></select><button id="rf">↻</button><button id="th" title="Thème">◐</button></header>
+<div id="msg"></div>
+<main>
+<section id="dash"><div class="grid k" id="kpi"></div>
+<div class="c" style="margin-top:14px"><h3>Alertes dans le temps</h3><div id="ts"></div></div>
+<div class="grid g2" id="tops"></div></section>
+<section id="map" class="hide"><div id="lm" style="height:68vh;border-radius:12px"></div><div class="lg c" style="margin-top:10px" id="lg"></div></section>
+<section id="dec" class="hide"><div class="c"><h3>Bannir une IP / plage</h3>
+<input id="bi" placeholder="1.2.3.4 ou 1.2.3.0/24"> <select id="bt"><option>ban</option><option>captcha</option><option>throttle</option></select> <input id="bd" value="24h" size="5" title="ex: 4h, 7d"> <input id="br" placeholder="raison (optionnel)" size="24"> <button id="bb" class="red">Bannir</button></div>
+<div class="c" style="margin-top:14px"><h3>Décisions actives (<span id="dn">0</span>)</h3><input id="df" placeholder="filtre : ip:1.2 AND type:ban OR country:CN" style="margin-bottom:8px;width:100%"><label><input type="checkbox" id="dh"> Masquer les doublons</label><div style="overflow:auto"><table id="dt"></table></div></div></section>
+<section id="alr" class="hide"><div class="c"><input id="aq" placeholder="scenario:ssh AND country:CN OR as:ovh  — champs : ip, scenario, country, as, machine, origin, decision, simulated" style="width:100%"><div style="margin-top:8px"><select id="aqf"></select> <button id="aqs">★ Sauver ce filtre</button> <label><input type="checkbox" id="ag"> Grouper par IP</label> <span id="ac" style="color:var(--mu)"></span></div><div id="aqk" style="margin-top:8px"></div></div><div class="c" style="margin-top:14px;overflow:auto"><table id="at"></table></div></section>
+<section id="bl" class="hide"><div class="c" id="blc"></div><div class="c" style="margin-top:14px"><h3>Flux (cochés = importés)</h3><div style="overflow:auto"><table id="blt"></table></div></div>
+<div class="c" style="margin-top:14px"><h3>Ajouter un flux personnalisé</h3><input id="cbn" placeholder="nom" size="14"> <input id="cbu" placeholder="URL d'une liste d'IP / CIDR" size="40"> <input id="cbc" value="#" size="2" title="caractère de commentaire"> <input id="cbf" value="0" size="2" title="colonne de l'IP"> <button id="cba">Ajouter</button></div></section>
+<section id="hs" class="hide"><div class="c"><select id="hr"><option value="7">7 jours</option><option value="30" selected>30 jours</option><option value="90">90 jours</option></select> <span style="color:var(--mu)">Collecte horaire : l'historique se remplit dès le premier démarrage.</span></div><div id="hc"></div></section>
+<section id="nf" class="hide"><div class="c"><h3>Canaux</h3><input id="nn" placeholder="nom" size="12"> <select id="nty"><option>ntfy</option><option>gotify</option><option>webhook</option><option>apprise</option></select> <input id="nu" placeholder="URL (https://…)" size="30"> <input id="nk" placeholder="token (ntfy/gotify)" size="16"> <input id="ntp" placeholder="topic ntfy" size="12"> <button id="nca">Ajouter</button><div style="overflow:auto"><table id="nct"></table></div></div>
+<div class="c" style="margin-top:14px"><h3>Règles</h3><input id="nrn" placeholder="nom" size="12"> <select id="nrty"><option value="alert-threshold">Seuil d'alertes</option><option value="alert-spike">Pic d'alertes</option><option value="new-alert">Nouvelle alerte</option><option value="ip-ban">Nouveau ban</option><option value="new-cve">Nouveau CVE</option><option value="lapi-availability">Disponibilité LAPI</option></select> <select id="nrc"></select> <input id="nrw" placeholder="fenêtre (min)" size="8"> <input id="nrth" placeholder="seuil (alertes ou sec.)" size="10"> <input id="nrs" placeholder="filtre scénario" size="14"> <button id="nra">Ajouter</button><div style="overflow:auto"><table id="nrt"></table></div></div>
+<div class="c" style="margin-top:14px"><h3>Historique d'envoi</h3><table id="nlg"></table></div></section>
+<section id="al" class="hide"><div class="c"><h3>Ajouter à une allowlist</h3>
+<select id="als"></select> <input id="alv" placeholder="IP, CIDR ou domaine (DDNS)" size="28"> <input id="ald" placeholder="description" size="18"> <input id="ale" placeholder="expire (ex: 7d)" size="10"> <button id="alb">Ajouter</button>
+<div style="color:var(--mu);margin-top:6px;font-size:12px">Un nom de domaine est résolu automatiquement et son IP est gardée à jour dans la liste (DDNS). Les bans existants sur l'IP ajoutée sont retirés.</div></div>
+<div class="grid g2"><div class="c"><h3>Nouvelle allowlist</h3><input id="aln" placeholder="nom"> <input id="alnd" placeholder="description"> <button id="alnb">Créer</button></div>
+<div class="c"><h3>Vérifier une IP</h3><input id="alk" placeholder="1.2.3.4"> <button id="alkb">Vérifier</button><div id="alkr" style="margin-top:6px"></div></div></div>
+<div class="c" style="margin-top:14px"><h3>Domaines DDNS suivis</h3><div style="overflow:auto"><table id="ddt"></table></div><button id="dds" style="margin-top:8px">Resynchroniser</button></div>
+<div id="alc"></div></section>
+<section id="mt" class="hide"><div class="c"><select id="mts"></select></div><div id="mtc"></div></section>
+</main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+const $=s=>document.querySelector(s),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const COL={'CVE Exploit':'#ef4444','Brute Force':'#f59e0b','Reconnaissance':'#22d3ee','Vulnerability Scan':'#22c55e','Other':'#818cf8'};
+const cat=s=>/cve/i.test(s)?'CVE Exploit':/vuln|exploit|traversal|rce|sqli|xss/i.test(s)?'Vulnerability Scan':/bf|brute|ssh|login|auth|stuffing/i.test(s)?'Brute Force':/scan|probe|crawl|enum|recon|404|bad-user|sensitive/i.test(s)?'Reconnaissance':'Other';
+let D={alerts:[],decisions:[]},tab='dash',map,lyr;
+async function api(m,u,b){const r=await fetch(u,{method:m,body:b?JSON.stringify(b):undefined});const j=await r.json();if(!r.ok)throw new Error(j.error);return j}
+async function load(){try{$('#msg').textContent='';D=await api('GET','/api/data?hours='+$('#rg').value);render()}catch(e){$('#msg').textContent='Erreur: '+e.message}}
+const top=(a,f,n=8)=>{const m={};a.forEach(x=>{const k=f(x);if(k)m[k]=(m[k]||0)+1});return Object.entries(m).sort((a,b)=>b[1]-a[1]).slice(0,n)};
+const list=(t,r,btn)=>{const mx=r[0]?r[0][1]:1;return `<div class="c"><h3>${t}</h3>${r.map(([k,v])=>`<div class="row"><span>${esc(k)}</span><span>${v}${btn?` <button class="red" style="padding:0 6px" data-ban="${esc(k)}">ban</button>`:''}</span><i style="width:${v/mx*100}%"></i></div>`).join('')||'<span style="color:var(--mu)">Aucune donnée</span>'}</div>`};
+function render(){
+  const A=D.alerts,h=+$('#rg').value;
+  $('#kpi').innerHTML=[['Alertes',A.length],['IPs uniques',new Set(A.map(a=>a.ip)).size],['Pays',new Set(A.map(a=>a.cn).filter(Boolean)).size],['Scénarios',new Set(A.map(a=>a.scenario)).size],['Bans actifs',D.decisions.length],['Événements',A.reduce((s,a)=>s+(a.n||0),0)]].map(([l,v])=>`<div class="c"><h3>${l}</h3><div class="big">${v.toLocaleString()}</div></div>`).join('');
+  const b=h<=48?1:h<=168?6:24,N=Math.ceil(h/b),now=Date.now(),bk=Array(N).fill(0);
+  A.forEach(a=>{const i=N-1-Math.floor((now-Date.parse(a.at))/(b*36e5));if(i>=0&&i<N)bk[i]++});
+  const mx=Math.max(...bk,1);
+  $('#ts').innerHTML=`<svg viewBox="0 0 ${N*10} 100" preserveAspectRatio="none" style="width:100%;height:140px">${bk.map((v,i)=>`<rect x="${i*10+1}" y="${100-v/mx*96}" width="8" height="${v/mx*96}" fill="#f5b700"><title>${v} alertes</title></rect>`).join('')}</svg><div style="color:var(--mu);font-size:12px">max ${mx} / ${b} h</div>`;
+  $('#tops').innerHTML=list('Top scénarios',top(A,a=>a.scenario))+list('Top catégories',top(A,a=>cat(a.scenario)))+list('Top pays',top(A,a=>a.cn))+list('Top AS / hébergeurs',top(A,a=>a.as))+list('Top IPs',top(A,a=>a.ip,10),1)+list('Bans actifs par type/origine',top(D.decisions,d=>d.type+' · '+d.origin))+list('Alertes par heure du jour (UTC)',top(A,a=>String(new Date(a.at).getUTCHours()).padStart(2,'0')+'h',24).sort());
+  renderDec();renderMap();renderALR();
+}
+function renderDec(){
+  let R=filt(D.decisions.map(d=>({...d,ip:d.value,org:d.origin})),$('#df').value);if($('#dh').checked){const s=new Set();R=R.filter(d=>{const k=d.value+d.type;return s.has(k)?false:(s.add(k),true)})}
+  $('#dn').textContent=D.decisions.length;
+  $('#dt').innerHTML='<tr><th>IP</th><th>Type</th><th>Scénario</th><th>Origine</th><th>Pays</th><th>Durée</th><th></th></tr>'+R.slice(0,500).map(d=>`<tr><td>${esc(d.value)}</td><td>${esc(d.type)}</td><td>${esc(d.scenario)}</td><td>${esc(d.origin)}</td><td>${esc(d.cn)}</td><td>${esc(d.duration)}</td><td><button data-un="${d.id}">Débannir</button></td></tr>`).join('');
+}
+function renderMap(){
+  if(tab!=='map')return;
+  if(!map){map=L.map('lm',{worldCopyJump:true}).setView([30,10],2);L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png',{attribution:'© OpenStreetMap © CARTO',maxZoom:8}).addTo(map);lyr=L.layerGroup().addTo(map);
+    $('#lg').innerHTML=Object.entries(COL).map(([k,c])=>`<span><b style="background:${c}"></b>${k}</span>`).join('')}
+  setTimeout(()=>map.invalidateSize(),50);lyr.clearLayers();
+  const g={};D.alerts.forEach(a=>{if(a.lat==null||a.lon==null||(!a.lat&&!a.lon))return;const k=a.ip;(g[k]=g[k]||{...a,c:0,sc:{}}).c++;g[k].sc[a.scenario]=1});
+  Object.values(g).forEach(x=>{const c=COL[cat(x.scenario)];L.circleMarker([x.lat,x.lon],{radius:4+Math.min(Math.sqrt(x.c)*2,14),color:c,fillColor:c,fillOpacity:.55,weight:1}).bindPopup(`<b>${esc(x.ip)}</b> (${esc(x.cn)})<br>${esc(x.as)}<br>${x.c} alerte(s)<br>${esc(Object.keys(x.sc).join(', '))}<br><button onclick="ban('${esc(x.ip)}')">Bannir</button>`).addTo(lyr)});
+}
+async function ban(ip,d,r,t){try{await api('POST','/api/ban',{ip,duration:d||'24h',reason:r,type:t});await load()}catch(e){alert(e.message)}}
+document.addEventListener('click',async e=>{const t=e.target;
+  if(t.dataset.t){tab=t.dataset.t;document.querySelectorAll('[data-t]').forEach(b=>b.classList.toggle('on',b===t));['dash','map','dec','al','mt','alr','hs','nf','bl'].forEach(s=>$('#'+s).classList.toggle('hide',s!==tab));render();if(tab==='al')loadAL();if(tab==='mt')loadMT();if(tab==='hs')loadHS();if(tab==='nf')loadNF();if(tab==='alr')loadSF();if(tab==='bl')loadBL()}
+  if(t.dataset.ban&&confirm('Bannir '+t.dataset.ban+' (24h) ?'))ban(t.dataset.ban);
+  if(t.dataset.un&&confirm('Débannir cette IP ?')){try{await api('DELETE','/api/decision/'+t.dataset.un);load()}catch(x){alert(x.message)}}});
+$('#bb').onclick=()=>{const ip=$('#bi').value.trim();if(ip)ban(ip,$('#bd').value.trim(),$('#br').value.trim(),$('#bt').value)};
+$('#df').oninput=renderDec;$('#rg').onchange=load;$('#rf').onclick=load;load();setInterval(load,60000);
+
+let AL={lists:[],ddns:[]},MT=null;const fd=t=>t?new Date(t).toLocaleString():'-',fmt=n=>Math.round(n).toLocaleString('fr-CA');
+async function loadAL(){try{AL=await api('GET','/api/allowlists');renderAL()}catch(e){$('#msg').textContent='Erreur: '+e.message}}
+function renderAL(){
+  const sv=$('#als').value;$('#als').innerHTML=AL.lists.map(l=>`<option>${esc(l.name)}</option>`).join('')||'<option>home-ddns</option>';if(sv)$('#als').value=sv;
+  $('#alc').innerHTML=(AL.docker?'':'<div class="c" style="margin-top:14px;color:#ff8085">Socket Docker introuvable : lecture seule (voir docker-compose.yml).</div>')+AL.lists.map(l=>`<div class="c" style="margin-top:14px"><h3>${esc(l.name)} — ${esc(l.description)} (${l.items.length})</h3><div style="overflow:auto"><table><tr><th>Valeur</th><th>Description</th><th>Expire</th><th>Ajouté</th><th></th></tr>${l.items.map(i=>`<tr><td><code>${esc(i.value)}</code></td><td>${esc(i.description||'-')}</td><td>${i.expiration&&!String(i.expiration).startsWith('0001')?fd(i.expiration):'Jamais'}</td><td>${fd(i.created_at)}</td><td><button class="red" data-alrm="${esc(l.name)}|${esc(i.value)}">Retirer</button></td></tr>`).join('')}</table></div></div>`).join('');
+  $('#ddt').innerHTML='<tr><th>Domaine</th><th>Liste</th><th>IPs actuelles</th><th>Dernière vérif.</th><th>État</th><th></th></tr>'+AL.ddns.map(e=>`<tr><td>${esc(e.domain)}</td><td>${esc(e.list)}</td><td>${esc((e.ips||[]).join(', '))}</td><td>${fd(e.checked)}</td><td>${e.error?'<span style="color:#ff8085">'+esc(e.error)+'</span>':'OK'}</td><td><button class="red" data-ddel="${esc(e.list)}|${esc(e.domain)}">Supprimer</button></td></tr>`).join('');
+}
+const act=async(f)=>{try{await f();await loadAL()}catch(e){alert(e.message)}};
+$('#alb').onclick=()=>act(()=>api('POST','/api/allowlists/add',{list:$('#als').value,value:$('#alv').value.trim(),description:$('#ald').value,expiration:$('#ale').value.trim()}).then(()=>$('#alv').value=''));
+$('#alnb').onclick=()=>act(()=>api('POST','/api/allowlists/create',{name:$('#aln').value.trim(),description:$('#alnd').value}));
+$('#dds').onclick=()=>act(()=>api('POST','/api/ddns/sync'));
+$('#alkb').onclick=async()=>{try{$('#alkr').textContent=JSON.stringify(await api('GET','/api/allowlists/check?ip='+encodeURIComponent($('#alk').value.trim())))}catch(e){$('#alkr').textContent=e.message}};
+document.addEventListener('click',e=>{const t=e.target;
+  if(t.dataset.alrm){const[l,v]=t.dataset.alrm.split('|');if(confirm('Retirer '+v+' de '+l+' ?'))act(()=>api('POST','/api/allowlists/remove',{list:l,value:v}))}
+  if(t.dataset.ddel){const[l,d]=t.dataset.ddel.split('|');if(confirm('Arrêter le suivi de '+d+' ?'))act(()=>api('DELETE','/api/ddns?list='+encodeURIComponent(l)+'&domain='+encodeURIComponent(d)))}});
+async function loadMT(){try{MT=await api('GET','/api/metrics');const sv=$('#mts').value;$('#mts').innerHTML='<option value="">Combiné</option>'+MT.sources.map(s=>`<option>${esc(s.name)}</option>`).join('');$('#mts').value=sv;renderMT()}catch(e){$('#msg').textContent='Erreur: '+e.message}}
+$('#mts').onchange=()=>renderMT();
+function renderMT(){
+  if(!MT.sources.length){$('#mtc').innerHTML='<div class="c" style="margin-top:14px">Aucune source. Définis METRICS_URLS dans docker-compose.yml.</div>';return}
+  const sel=$('#mts').value,rows=MT.sources.filter(s=>!s.error&&(!sel||s.name===sel)).flatMap(s=>s.samples.map(x=>({...x,src:s.name})));
+  const by=(n,ks)=>{const m={};rows.filter(r=>r.n===n).forEach(r=>{const k=ks.map(q=>q==='src'?r.src:(r.l[q]||'')).join('\u0001');m[k]=(m[k]||0)+r.v});return Object.entries(m).map(([k,v])=>[...k.split('\u0001'),v])};
+  const sum=n=>rows.filter(r=>r.n===n).reduce((a,r)=>a+r.v,0),ix=(n,ks)=>Object.fromEntries(by(n,ks).map(a=>[a.slice(0,-1).join('|'),a[a.length-1]]));
+  const tb=(t,hd,r)=>`<div class="c" style="margin-top:14px"><h3>${t}</h3><div style="overflow:auto"><table><tr>${hd.map(h=>`<th>${h}</th>`).join('')}</tr>${r.slice(0,20).map(x=>`<tr>${x.map(c=>`<td>${typeof c==='number'?fmt(c):esc(c)}</td>`).join('')}</tr>`).join('')||'<tr><td>Aucune donnée</td></tr>'}</table></div></div>`;
+  const ok=sum('cs_parser_hits_ok_total'),ko=sum('cs_parser_hits_ko_total');
+  const kp=[['Décisions actives',sum('cs_active_decisions')],['Alertes',sum('cs_alerts')],['Appels API LAPI',sum('cs_lapi_route_requests_total')],['Hits whitelist',sum('cs_node_wl_hits_total')],['Événements lus',sum('cs_parser_hits_total')],['Parsés avec succès',(ok+ko?ok/(ok+ko)*100:0).toFixed(1)+' %']];
+  const ver=MT.sources.map(s=>s.error?`${esc(s.name)}: <span style="color:#ff8085">${esc(s.error)}</span>`:`${esc(s.name)}: ${esc((s.samples.find(x=>x.n==='cs_info')||{l:{}}).l.version||'OK')}`).join(' &nbsp;•&nbsp; ');
+  const srt=a=>a.sort((x,y)=>y[y.length-1]-x[x.length-1]);
+  const ok_=ix('cs_parser_hits_ok_total',['src','source','type']),ko_=ix('cs_parser_hits_ko_total',['src','source','type']);
+  const pi=by('cs_parser_hits_total',['src','source','type']).map(a=>{const k=a.slice(0,3).join('|');return[a[0],a[1],ok_[k]||0,ko_[k]||0,a[3]]});
+  const cur=ix('cs_buckets',['src','name']),ov=ix('cs_bucket_overflowed_total',['src','name']),po=ix('cs_bucket_poured_total',['src','name']),ex=ix('cs_bucket_underflowed_total',['src','name']);
+  const sc=by('cs_bucket_instantiation_total',['src','name']).map(a=>{const k=a[0]+'|'+a[1];return[a[0],a[1],cur[k]||0,a[2],ov[k]||0,po[k]||0,ex[k]||0]}).sort((x,y)=>y[3]-x[3]);
+  const lat=n=>ix(n,['src','method','endpoint']),ls=lat('cs_lapi_request_duration_seconds_sum'),lc=lat('cs_lapi_request_duration_seconds_count');
+  const la=Object.keys(lc).map(k=>{const p=k.split('|');return[p[0],p[1],p[2],lc[k],(ls[k]||0)/lc[k]*1000]}).sort((x,y)=>y[3]-x[3]);
+  const ts=ix('cs_parsing_time_seconds_sum',['src','source','type']),tc=ix('cs_parsing_time_seconds_count',['src','source','type']);
+  const pt=Object.keys(tc).map(k=>{const p=k.split('|');return[p[0],p[1],tc[k],(ts[k]||0)/tc[k]*1e6]}).sort((x,y)=>y[2]-x[2]);
+  $('#mtc').innerHTML=`<div class="c" style="margin-top:14px">${ver}</div><div class="grid k" style="margin-top:14px">${kp.map(([l,v])=>`<div class="c"><h3>${l}</h3><div class="big">${typeof v==='number'?fmt(v):v}</div></div>`).join('')}</div>`
+   +tb('Machines (API LAPI)',['Source','Machine','Méthode','Route','Appels'],srt(by('cs_lapi_machine_requests_total',['src','machine','method','route'])))
+   +tb('Bouncers (API LAPI)',['Source','Bouncer','Méthode','Route','Appels'],srt(by('cs_lapi_bouncer_requests_total',['src','bouncer','method','route'])))
+   +tb('Sources de logs / parsers',['Source','Fichier','OK','KO','Lus'],pi.sort((x,y)=>y[4]-x[4]))
+   +tb('Scénarios',['Source','Scénario','Actuel','Instanciés','Overflow','Versés','Expirés'],sc)
+   +tb('Latence LAPI',['Source','Méthode','Endpoint','Requêtes','Moy. (ms)'],la.map(r=>[r[0],r[1],r[2],r[3],+r[4].toFixed(1)]))
+   +tb('Temps de parsing',['Source','Fichier','Événements','Moy. (µs)'],pt.map(r=>[r[0],r[1],r[2],+r[3].toFixed(1)]));
+}
+
+const ap=()=>{const t=localStorage.th||'system';document.documentElement.dataset.th=t==='system'?(matchMedia('(prefers-color-scheme: light)').matches?'light':'dark'):t};
+$('#th').onclick=()=>{const o=['system','light','dark'],n=o[(o.indexOf(localStorage.th||'system')+1)%3];localStorage.th=n;ap();$('#th').title='Thème : '+n};ap();
+function parseQ(q){const O=[[]];for(const m of q.matchAll(/(?:(\w+)(:|=|<>)("[^"]*"|\S+)|"([^"]*)"|(\S+))/g)){if(m[5]==='OR'){O.push([]);continue}if(m[5]==='AND')continue;O[O.length-1].push(m[1]?{f:m[1].toLowerCase(),o:m[2],v:m[3].replace(/^"|"$/g,'').toLowerCase()}:{f:null,o:':',v:(m[4]??m[5]).toLowerCase()})}return O}
+const FLD={ip:a=>a.ip,source:a=>a.ip,value:a=>a.ip,scenario:a=>a.scenario,reason:a=>a.scenario,country:a=>a.cn,as:a=>a.as,machine:a=>a.m,origin:a=>a.org,type:a=>a.type,decision:a=>a.dec?'active':'',simulated:a=>a.sim?'true':'false'};
+const tst=(a,c)=>{const s=String(c.f?(FLD[c.f]?.(a)??''):[a.ip,a.scenario,a.cn,a.as,a.m,a.msg].join(' ')).toLowerCase();return c.o==='='?s===c.v:c.o==='<>'?s!==c.v:s.includes(c.v)};
+const filt=(arr,q)=>{q=(q||'').trim();if(!q)return arr;const O=parseQ(q);return arr.filter(a=>O.some(g=>g.every(c=>tst(a,c))))};
+function renderALR(){
+  if(tab!=='alr')return;const L=filt(D.alerts,$('#aq').value).sort((x,y)=>y.id-x.id);$('#ac').textContent=L.length+' alerte(s)';
+  $('#aqk').innerHTML=[['country',top(L,a=>a.cn,5)],['scenario',top(L,a=>a.scenario,5)],['machine',top(L,a=>a.m,4)],['origin',top(L,a=>a.org,3)]].map(([f,r])=>r.map(([k,v])=>`<button data-qf="${f}|${esc(k)}" style="margin:2px">${esc(k)} <b>${v}</b></button>`).join('')).join('');
+  if($('#ag').checked){const g={};L.forEach(a=>{const x=g[a.ip]=g[a.ip]||{ip:a.ip,cn:a.cn,as:a.as,n:0,sc:new Set(),at:a.at};x.n++;x.sc.add(a.scenario)});
+    $('#at').innerHTML='<tr><th>IP</th><th>Pays</th><th>AS</th><th>Alertes</th><th>Scénarios</th><th>Dernière</th><th></th></tr>'+Object.values(g).sort((x,y)=>y.n-x.n).slice(0,300).map(x=>`<tr><td>${esc(x.ip)}</td><td>${esc(x.cn)}</td><td>${esc(x.as)}</td><td>${x.n}</td><td>${esc([...x.sc].join(', '))}</td><td>${fd(x.at)}</td><td><button class="red" data-ban="${esc(x.ip)}">ban</button></td></tr>`).join('')}
+  else $('#at').innerHTML='<tr><th>#</th><th>Date</th><th>Scénario</th><th>IP</th><th>Pays</th><th>AS</th><th>Machine</th><th>Origine</th><th>Déc.</th></tr>'+L.slice(0,300).map(a=>`<tr data-ad="${a.id}"><td>${a.id}</td><td>${fd(a.at)}</td><td>${esc(a.scenario)}${a.sim?' 🧪':''}</td><td>${esc(a.ip)}</td><td>${esc(a.cn)}</td><td>${esc(a.as)}</td><td>${esc(a.m)}</td><td>${esc(a.org)}</td><td>${a.dec||''}</td></tr>`).join('');
+}
+$('#aq').oninput=renderALR;$('#ag').onchange=renderALR;
+let SF=[];async function loadSF(){try{SF=await api('GET','/api/filters');$('#aqf').innerHTML='<option value="">Filtres sauvegardés…</option>'+SF.map((f,i)=>`<option value="${i}">${esc(f.name)}</option>`).join('');renderALR()}catch(e){}}
+$('#aqf').onchange=e=>{const f=SF[e.target.value];if(f){$('#aq').value=f.q;renderALR()}};
+$('#aqs').onclick=async()=>{const name=prompt('Nom du filtre');if(name){try{await api('POST','/api/filters',{name,q:$('#aq').value});loadSF()}catch(e){alert(e.message)}}};
+const md=h=>{$('#mdb').innerHTML=h;$('#md').classList.remove('hide')};
+async function showAlert(id){try{const a=await api('GET','/api/alert/'+id);md(`<h3 style="text-transform:none;font-size:16px">#${a.id} — ${esc(a.scenario)}</h3><p>${esc(a.message)}</p><p>${esc(a.source?.ip||a.source?.value)} · ${esc(a.source?.cn)} · ${esc(a.source?.as_name)}</p>`+(a.events||[]).slice(0,25).map(e=>`<div class="c" style="margin:6px 0"><small>${fd(e.timestamp)}</small><br>${(e.meta||[]).map(m=>`<code>${esc(m.key)}</code> = ${esc(String(m.value).slice(0,300))}`).join('<br>')}</div>`).join('')+`<button class="red" data-ardel="${a.id}">Supprimer l'alerte</button> <button data-mdc="1">Fermer</button>`)}catch(e){alert(e.message)}}
+document.body.insertAdjacentHTML('beforeend','<div id="md" class="hide"><div id="mdb"></div></div>');
+document.addEventListener('click',async e=>{const t=e.target,r=t.closest('tr[data-ad]');
+  if(t.dataset.mdc||t.id==='md')$('#md').classList.add('hide');
+  if(t.dataset.qf){const[f,...v]=t.dataset.qf.split('|');$('#aq').value=($('#aq').value+' '+f+':"'+v.join('|')+'"').trim();renderALR()}
+  else if(t.dataset.ardel&&confirm('Supprimer cette alerte ?')){try{await api('DELETE','/api/alert/'+t.dataset.ardel);$('#md').classList.add('hide');load()}catch(x){alert(x.message)}}
+  else if(r&&!t.closest('button'))showAlert(r.dataset.ad);
+  if(t.dataset.nt)nfo({op:'test',id:t.dataset.nt}).then(()=>alert('Envoyé'));
+  if(t.dataset.ndc&&confirm('Supprimer ce canal et ses règles ?'))nfo({op:'delChannel',id:t.dataset.ndc});
+  if(t.dataset.ndr)nfo({op:'delRule',id:t.dataset.ndr});if(t.dataset.ntg)nfo({op:'toggle',id:t.dataset.ntg})});
+$('#dh').onchange=renderDec;
+let DH={};async function loadHS(){try{DH=(await api('GET','/api/history')).days||{};renderHS()}catch(e){$('#msg').textContent=e.message}}
+$('#hr').onchange=renderHS;
+function renderHS(){
+  const N=+$('#hr').value,dk=i=>new Date(Date.now()-i*864e5).toISOString().slice(0,10),cur=[...Array(N)].map((_,i)=>dk(N-1-i)),prev=[...Array(N)].map((_,i)=>dk(2*N-1-i));
+  const agg=ks=>{const o={n:0,dec:0,ips:{},sc:{},cn:{},as:{},m:{},d:{}};ks.forEach(k=>{const d=DH[k];if(!d)return;o.n+=d.n;o.dec+=d.dec;for(const f of['sc','cn','as','m'])for(const x in d[f])o[f][x]=(o[f][x]||0)+d[f][x];for(const x in d.ips){o.ips[x]=(o.ips[x]||0)+d.ips[x];(o.d[x]=o.d[x]||new Set).add(k)}});return o};
+  const C=agg(cur),P=agg(prev),Ln=o=>Object.keys(o).length,pc=(a,b)=>b?`<small style="color:${a>b?'#ff8085':'#4ade80'}">${a>b?'▲':'▼'} ${Math.abs((a-b)/b*100).toFixed(0)} %</small>`:'';
+  const kp=[['Alertes',C.n,P.n],['IPs uniques',Ln(C.ips),Ln(P.ips)],['Pays',Ln(C.cn),Ln(P.cn)],['Scénarios',Ln(C.sc),Ln(P.sc)]];
+  const bars=cur.map(k=>DH[k]?.n||0),mx=Math.max(...bars,1),T=o=>Object.entries(o).sort((a,b)=>b[1]-a[1]).slice(0,10);
+  const rec=Object.entries(C.d).filter(([,s])=>s.size>=3).map(([ip,s])=>[ip,s.size]).sort((a,b)=>b[1]-a[1]).slice(0,10),quiet=Object.keys(P.m).filter(m=>!C.m[m]).map(m=>[m,P.m[m]]);
+  $('#hc').innerHTML=`<div class="grid k" style="margin-top:14px">${kp.map(([l,a,b])=>`<div class="c"><h3>${l}</h3><div class="big">${fmt(a)}</div>${pc(a,b)} <small style="color:var(--mu)">vs période préc.</small></div>`).join('')}<div class="c"><h3>Couverture</h3><div class="big">${C.n?Math.round(C.dec/C.n*100):0} %</div><small style="color:var(--mu)">${fmt(C.n-C.dec)} alertes sans décision</small></div></div>
+  <div class="c" style="margin-top:14px"><h3>Activité par jour</h3><svg viewBox="0 0 ${N*10} 100" preserveAspectRatio="none" style="width:100%;height:140px">${bars.map((v,i)=>`<rect x="${i*10+1}" y="${100-v/mx*96}" width="8" height="${v/mx*96}" fill="#f5b700"><title>${cur[i]} : ${v}</title></rect>`).join('')}</svg></div>
+  <div class="grid g2">${list('Top IPs',T(C.ips),1)}${list('Récidivistes (≥ 3 jours)',rec,1)}${list('Top scénarios',T(C.sc))}${list('Top pays',T(C.cn))}${list('Top AS',T(C.as))}${list('Top machines',T(C.m))}${list('Machines silencieuses (actives période préc.)',quiet)}</div>`;
+}
+let NFD={channels:[],rules:[],log:[]};async function loadNF(){try{NFD=await api('GET','/api/notif');renderNF()}catch(e){$('#msg').textContent=e.message}}
+const nfo=async b=>{try{await api('POST','/api/notif',b);await loadNF()}catch(e){alert(e.message)}};
+function renderNF(){
+  $('#nrc').innerHTML=NFD.channels.map(c=>`<option value="${c.id}">${esc(c.name)}</option>`).join('');
+  $('#nct').innerHTML='<tr><th>Nom</th><th>Type</th><th>URL</th><th></th></tr>'+NFD.channels.map(c=>`<tr><td>${esc(c.name)}</td><td>${c.type}</td><td>${esc(c.url)}</td><td><button data-nt="${c.id}">Tester</button> <button class="red" data-ndc="${c.id}">✕</button></td></tr>`).join('');
+  $('#nrt').innerHTML='<tr><th>Nom</th><th>Type</th><th>Canal</th><th>Fenêtre / seuil</th><th>Filtre</th><th></th></tr>'+NFD.rules.map(r=>`<tr><td>${esc(r.name)}</td><td>${r.type}</td><td>${esc((NFD.channels.find(c=>c.id===r.channel)||{}).name)}</td><td>${r.window} min / ${r.threshold}</td><td>${esc(r.scenario)}</td><td><button data-ntg="${r.id}">${r.enabled?'Actif':'Inactif'}</button> <button class="red" data-ndr="${r.id}">✕</button></td></tr>`).join('');
+  $('#nlg').innerHTML='<tr><th>Date</th><th>Règle</th><th>Titre</th><th>État</th></tr>'+NFD.log.slice(0,30).map(l=>`<tr><td>${fd(l.t)}</td><td>${esc(l.rule)}</td><td>${esc(l.title)}</td><td>${esc(l.st)} ${esc(l.er)}</td></tr>`).join('');
+}
+$('#nca').onclick=()=>nfo({op:'addChannel',name:$('#nn').value,type:$('#nty').value,url:$('#nu').value.trim(),k:$('#nk').value,topic:$('#ntp').value});
+$('#nra').onclick=()=>nfo({op:'addRule',name:$('#nrn').value,type:$('#nrty').value,channel:$('#nrc').value,window:$('#nrw').value,threshold:$('#nrth').value,scenario:$('#nrs').value});
+
+let BL=null,blT=null;
+async function loadBL(){try{BL=await api('GET','/api/blocklists');renderBL();clearTimeout(blT);if(BL.running&&tab==='bl')blT=setTimeout(loadBL,3000)}catch(e){$('#msg').textContent=e.message}}
+const blo=async b=>{try{await api('POST','/api/blocklists',b);await loadBL()}catch(e){alert(e.message)}};
+function renderBL(){
+  const c=BL.cfg,l=BL.last;
+  $('#blc').innerHTML=`<h3>Import de blocklists (32 flux, dédoublonnage, allowlists respectées)</h3><label><input type="checkbox" id="ble" ${c.enabled?'checked':''}> Import automatique</label> &nbsp; Preset <select id="blp">${['embedded','server','max'].map(p=>`<option ${p===c.preset?'selected':''}>${p}</option>`).join('')}</select> Durée <input id="bld" value="${esc(c.duration)}" size="4"> Intervalle (min) <input id="bli" value="${c.interval}" size="4"> Max IPs <input id="blm" value="${c.max}" size="6" title="0 = illimité (embedded : 15000)"> Notif <select id="bln"><option value="">aucune</option>${BL.channels.map(x=>`<option value="${x.id}" ${x.id===c.channel?'selected':''}>${esc(x.name)}</option>`).join('')}</select>
+  <div style="margin-top:8px"><button id="bls">Enregistrer</button> <button id="blr" class="on" ${BL.running?'disabled':''}>Importer maintenant</button> <button id="bly" ${BL.running?'disabled':''}>Simulation</button> <button id="blx" class="red">Purger les IPs importées</button></div>
+  <div style="margin-top:8px;color:var(--mu)">${BL.running?'⏳ Import en cours…':l?`Dernier : ${fd(l.at)}${l.dry?' (simulation)':''} — ${fmt(l.pushed)} envoyées, ${fmt(l.skipped)} ignorées, ${l.errors} erreurs, ${Math.round(l.dur/1000)} s`:'Aucun import'} · ${fmt(BL.total)} IPs suivies · prochain : ${c.enabled&&BL.next>1?fd(BL.next):'—'}${BL.bouncerKey?'':' · dédoublonnage LAPI inactif (LAPI_BOUNCER_KEY)'}${l&&l.exErr?' · '+esc(l.exErr):''}</div>`;
+  $('#blt').innerHTML='<tr><th></th><th>Flux</th><th>Lues</th><th>Nouvelles</th><th>État</th><th></th></tr>'+BL.feeds.map(f=>`<tr><td><input type="checkbox" data-blt="${f.id}" ${f.on?'checked':''}></td><td><a href="${esc(f.url)}" target="_blank" rel="noopener" style="color:var(--ac)">${esc(f.name)}</a></td><td>${f.last?fmt(f.last.n):'-'}</td><td>${f.last?fmt(f.last.new):'-'}</td><td>${f.last?(f.last.err?'<span style="color:#ff8085">'+esc(f.last.err)+'</span>':'OK'):'-'}</td><td>${f.custom?`<button class="red" data-bld="${f.id}">✕</button>`:''}</td></tr>`).join('');
+  $('#bls').onclick=()=>blo({op:'cfg',enabled:$('#ble').checked,preset:$('#blp').value,duration:$('#bld').value.trim(),interval:$('#bli').value,max:$('#blm').value,channel:$('#bln').value});
+  $('#blr').onclick=()=>confirm('Lancer l\'import maintenant ?')&&blo({op:'run'});$('#bly').onclick=()=>blo({op:'run',dry:true});
+  $('#blx').onclick=()=>confirm('Supprimer toutes les décisions importées (origine blocklist-import) ?')&&blo({op:'purge'});
+}
+document.addEventListener('change',e=>{if(e.target.dataset.blt)blo({op:'toggle',id:e.target.dataset.blt,on:e.target.checked})});
+document.addEventListener('click',e=>{if(e.target.dataset.bld)blo({op:'delCustom',id:e.target.dataset.bld})});
+$('#cba').onclick=()=>blo({op:'addCustom',name:$('#cbn').value,url:$('#cbu').value.trim(),c:$('#cbc').value,f:$('#cbf').value});
+</script></body></html>
