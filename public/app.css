@@ -384,3 +384,31 @@ button>svg{width:15px;height:15px;flex:none}
 .step{display:inline-flex;flex-direction:column;align-items:center;gap:3px}
 .step i{display:block;width:34px;height:10px;border-radius:2px;box-shadow:inset 0 0 0 1px rgb(127 127 127/.25)}
 .step small{font-size:10px;color:var(--mu);font-variant-numeric:tabular-nums;white-space:nowrap}
+
+/* =====================================================================
+   11. PAGE DE CONNEXION & UTILISATEUR CONNECTÉ
+   ===================================================================== */
+.login-body{min-height:100dvh;display:grid;place-items:center;padding:24px;background:
+  radial-gradient(900px 500px at 15% -10%,var(--accent-soft),transparent 60%),
+  radial-gradient(700px 400px at 110% 110%,var(--danger-soft),transparent 60%),var(--bg)}
+.login-wrap{width:100%;max-width:400px}
+.login-card{display:flex;flex-direction:column;gap:16px;padding:32px 28px 24px;background:var(--surface);border:1px solid var(--border);border-radius:18px;box-shadow:var(--shadow-lg)}
+.login-brand{display:flex;align-items:center;gap:10px;margin-bottom:4px}
+.login-brand .brand-mark svg{width:18px;height:18px}
+.login-title{margin:4px 0 0;font-size:22px;font-weight:650;color:var(--tx-strong);letter-spacing:-.015em}
+.login-sub{margin:-8px 0 4px;color:var(--mu);font-size:13.5px}
+.login-card .field input{width:100%;height:40px;font-size:14px}
+.pw-wrap{position:relative}
+.pw-wrap input{padding-right:44px}
+.pw-wrap .icon-btn{position:absolute;right:3px;top:50%;transform:translateY(-50%);height:34px}
+.pw-wrap .icon-btn[aria-pressed=true]{color:var(--accent-tx)}
+.login-hint{margin:2px 0 0;font-size:12px;color:var(--warning-tx)}
+.login-err{padding:10px 12px;border-radius:var(--r);border:1px solid var(--danger-line);background:var(--danger-soft);color:var(--danger-tx);font-size:13px}
+.login-btn{height:42px;font-size:14px;margin-top:4px}
+.login-btn[aria-busy=true]{opacity:.8;cursor:progress}
+.login-foot{display:flex;justify-content:center;margin-top:4px}
+.login-foot select{height:30px;font-size:12px;background-color:transparent}
+.user-box{display:flex;align-items:center;gap:8px;margin-top:8px;padding:8px 8px 8px 12px;border:1px solid var(--border);border-radius:var(--r);background:var(--surface)}
+.user-box .who{display:flex;flex-direction:column;min-width:0;flex:1}
+.user-box .who b{font-size:13px;color:var(--tx-strong);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.user-box .who small{font-size:11px;color:var(--mu)}

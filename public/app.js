@@ -32,6 +32,7 @@ const ICO = {
   gavel: _svg('<path d="m14 13-7.5 7.5a2.1 2.1 0 0 1-3-3L11 10"/><path d="m16 16 6-6"/><path d="m8 8 6-6"/><path d="m9 7 8 8"/><path d="m21 11-8-8"/>'),
   activity: _svg('<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>'),
   settings: _svg('<path d="M4 21v-7"/><path d="M4 10V3"/><path d="M12 21v-9"/><path d="M12 8V3"/><path d="M20 21v-5"/><path d="M20 12V3"/><path d="M1 14h6"/><path d="M9 8h6"/><path d="M17 16h6"/>'),
+  logout: _svg('<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/>'),
   copy: _svg('<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>'),
 };
 $$('[data-ico]').forEach(el => { el.innerHTML = ICO[el.dataset.ico] || ''; });
@@ -90,11 +91,19 @@ const okBadge = err => (err ? `<span class="badge err" title="${esc(err)}">${t('
 async function api(m, u, b) {
   const h = {};
   if (m !== 'GET') { h['X-Requested-With'] = 'crowdsec-ui'; if (b) h['Content-Type'] = 'application/json'; }
-  const r = await fetch(u, { method: m, headers: h, body: b ? JSON.stringify(b) : undefined });
+  const r = await fetch(u, { method: m, headers: h, body: b ? JSON.stringify(b) : undefined, credentials: 'same-origin' });
+  if (r.status === 401) { toLogin(); throw new Error(t('Session expirée')); }
   const txt = await r.text();
   let j = {}; try { j = txt ? JSON.parse(txt) : {}; } catch {}
   if (!r.ok) { const e = new Error(tr(j.error || ('HTTP ' + r.status))); e.status = r.status; throw e; }
   return j;
+}
+/** Session absente ou expirée : retour à la page de connexion, puis à la page courante. */
+let leaving = false;
+function toLogin() {
+  if (leaving) return; leaving = true;
+  const here = location.pathname + location.search;
+  location.replace('/login' + (here && here !== '/' ? '?next=' + encodeURIComponent(here) : ''));
 }
 const showErr = e => { $('#msg').textContent = t('Erreur') + ' : ' + e.message; };
 
@@ -342,6 +351,24 @@ async function loadHealth() {
     hset('#hBl', h.blocklists.running ? 'warn' : h.blocklists.errors ? 'warn' : h.blocklists.last ? 'ok' : '', h.blocklists.running ? t('import…') : h.blocklists.last ? ago(h.blocklists.last) : t('jamais'));
   } catch (e) { hset('#hLapi', 'err', t('erreur'), e.message); }
 }
+
+/* =====================================================================
+   UTILISATEUR CONNECTÉ / DÉCONNEXION
+   ===================================================================== */
+async function loadMe() {
+  try {
+    const me = await api('GET', '/api/me');
+    if (!me.auth || me.via !== 'session') return;           // pas de compte (auth désactivée) ou accès script
+    $('#whoUser').textContent = me.user;
+    $('#whoRole').textContent = t(me.role === 'ro' ? 'Lecture seule' : 'Administrateur');
+    $('#userBox').classList.remove('hide');
+  } catch {}
+}
+$('#logout').onclick = async () => {
+  try { await api('POST', '/api/logout'); } catch {}
+  try { Object.keys(localStorage).filter(k => k.startsWith('D:')).forEach(k => localStorage.removeItem(k)); } catch {}
+  location.replace('/login');
+};
 
 /* =====================================================================
    FILTRES : parseur, puces actives, insertion de champs
@@ -1066,7 +1093,7 @@ $('#lang').onchange = e => {
   DATA_VIEWS.forEach(v => dirty.add(v));
   if (DATA_VIEWS.includes(tab)) { if (tab === 'map') renderMap(); else renderActive(); }
   for (const k in LOADERS) if (LOADERS[k].data !== undefined) LOADERS[k].render();
-  loadSettings(); loadHealth(); ['aq', 'df'].forEach(renderActiveChips);
+  loadSettings(); loadHealth(); loadMe(); ['aq', 'df'].forEach(renderActiveChips);
   $('#sbStatus').textContent = clock();
 };
 
@@ -1080,7 +1107,7 @@ $('#ext').onchange = e => { ls.set('ext', e.target.checked ? '1' : '0'); paintSn
 $('#rg').onchange = () => { paintSnapshot(); load(); };
 $('#rf').onclick = () => { load(); loadHealth(); if (LOADERS[tab]) ensure(tab, true); if (tab === 'st') loadSettings(true); };
 go(TABS.includes(ls.get('tab')) ? ls.get('tab') : 'dash');
-paintSnapshot(); load(); loadHealth();
+paintSnapshot(); load(); loadHealth(); loadMe();
 setInterval(() => { if (!document.hidden && !mdOpen()) load(); }, 60000);
 setInterval(() => { if (!document.hidden) loadHealth(); }, 30000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { load(); loadHealth(); } });
