@@ -19,6 +19,7 @@ const blocklists = require('./src/blocklists');
 const geo = require('./src/geo');
 const metrics = require('./src/metrics');
 const settings = require('./src/settings');
+const engine = require('./src/engine');
 const sessions = require('./src/sessions');
 
 /* ---------- Fichiers statiques (liste blanche, chargés au démarrage) ---------- */
@@ -197,14 +198,27 @@ const routes = [
   ['GET', /^\/api\/alert\/(\d+)$/, c => lapi.getAlert(c.m[1])],
   ['DELETE', /^\/api\/alert\/(\d+)$/, async c => { await lapi.deleteAlert(c.m[1]); c.audit({ id: c.m[1] }); return { ok: 1 }; }, true],
   ['GET', '/api/history', () => stats.get()],
-  ['GET', '/api/filters', () => settings.filters()],
+  ['GET', '/api/filters', c => settings.filters(c.q.get('view'))],
   ['POST', '/api/filters', async c => settings.saveFilter(await c.body()), true],
-  ['DELETE', '/api/filters', c => settings.deleteFilter(c.q.get('name')), true],
+  ['DELETE', '/api/filters', c => settings.deleteFilter(c.q.get('name'), c.q.get('view')), true],
   ['GET', '/api/notif', () => notify.publicView()],
   ['POST', '/api/notif', async c => { const b = await c.body(); const r = await notify.op(b); c.audit({ op: b.op, id: b.id }); return r; }, true],
   ['GET', '/api/blocklists', () => blocklists.view()],
   ['POST', '/api/blocklists', async c => { const b = await c.body(); const r = await blocklists.op(b); c.audit({ op: b.op, id: b.id }); return r; }, true],
   ['GET', '/api/metrics', () => metrics.getMetrics()],
+  // Moteur CrowdSec (cscli via le socket Docker)
+  ['GET', '/api/engine/machines', () => engine.machines()],
+  ['POST', '/api/engine/machines', async c => { const b = await c.body(); const r = await engine.machineOp(b); c.audit({ op: b.op, name: b.name }); return r; }, true],
+  ['GET', '/api/engine/bouncers', () => engine.bouncers()],
+  ['POST', '/api/engine/bouncers', async c => { const b = await c.body(); const r = await engine.bouncerOp(b); c.audit({ op: b.op, name: b.name }); return r; }, true],
+  ['POST', '/api/engine/reload', async c => { const r = await engine.reload(); c.audit(); return r; }, true],
+  ['GET', '/api/hub', c => engine.hub(c.q.get('refresh') === '1')],
+  ['GET', '/api/hub/item', c => engine.hubItem(c.q.get('type'), c.q.get('name'))],
+  ['POST', '/api/hub', async c => { const b = await c.body(); const r = await engine.hubOp(b); c.audit({ op: b.op, type: b.type, name: b.name }); return r; }, true],
+  ['GET', '/api/simulation', () => engine.simulation()],
+  ['POST', '/api/simulation', async c => { const b = await c.body(); const r = await engine.simulationOp(b); c.audit({ op: b.op, scenario: b.scenario, global: b.global === true }); return r; }, true],
+  ['GET', '/api/console', () => engine.consoleStatus()],
+  ['POST', '/api/console', async c => { const b = await c.body(); const r = await engine.consoleOp(b); c.audit({ op: b.op, option: b.option }); return r; }, true],
 ];
 
 function match(method, pathname) {

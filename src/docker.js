@@ -3,9 +3,10 @@
 const http = require('http');
 const fs = require('fs');
 const C = require('./config');
-const { redact } = require('./util');
+const { redact, bad } = require('./util');
 
 const health = { ok: null, at: 0, err: '' };
+const MAX_BODY = 32 * 1024 * 1024;     // sortie Docker maximale acceptée (hub list peut dépasser 1 Mo)
 
 function dk(method, p, body, timeout = 60000) {
   return new Promise((ok, ko) => {
@@ -15,9 +16,14 @@ function dk(method, p, body, timeout = 60000) {
       headers: { 'Content-Type': 'application/json', ...(d ? { 'Content-Length': Buffer.byteLength(d) } : {}) },
     }, res => {
       const chunks = [];
-      res.on('data', c => chunks.push(c));
+      let n = 0;
+      res.on('data', c => {
+        n += c.length;
+        if (n > MAX_BODY) { r.destroy(new Error('Sortie Docker trop volumineuse')); return; }
+        chunks.push(c);
+      });
       res.on('error', ko);
-      res.on('end', () => ok({ code: res.statusCode, body: Buffer.concat(chunks) }));
+      res.on('end', () => ok({ code: res.statusCode, body: Buffer.concat(chunks), headers: res.headers }));
     });
     r.setTimeout(timeout, () => r.destroy(new Error('Docker timeout')));
     r.on('error', ko);
@@ -26,16 +32,50 @@ function dk(method, p, body, timeout = 60000) {
   });
 }
 
+const socketExists = () => fs.existsSync(C.DOCKER_SOCKET);
+const needSocket = () => { if (!socketExists()) throw bad('Socket Docker introuvable', 503); };
+const cpath = suffix => `/containers/${encodeURIComponent(C.CROWDSEC_CONTAINER)}${suffix}`;
+
+/**
+ * Démultiplexe un flux Docker (Tty:false) : trames [type(1) 0 0 0 taille(4, big-endian)] + données.
+ * type 1 = stdout, 2 = stderr (0 = stdin, traité comme stdout). Si le flux ne ressemble pas à un flux
+ * multiplexé (en-tête incohérent), il est renvoyé tel quel comme stdout.
+ */
+function demux(buf) {
+  const out = [], err = [];
+  let i = 0;
+  while (i < buf.length) {
+    if (i + 8 > buf.length) return null;
+    const t = buf[i];
+    if (t > 2 || buf[i + 1] || buf[i + 2] || buf[i + 3]) return null;
+    const len = buf.readUInt32BE(i + 4);
+    if (i + 8 + len > buf.length) return null;
+    (t === 2 ? err : out).push(buf.subarray(i + 8, i + 8 + len));
+    i += 8 + len;
+  }
+  return { stdout: Buffer.concat(out).toString('utf8'), stderr: Buffer.concat(err).toString('utf8') };
+}
+
+/** Crée et lance un exec cscli ; renvoie { body (Buffer brut), exitCode }. */
+async function execRaw(args, tty, timeout) {
+  const c = await dk('POST', cpath('/exec'), { AttachStdout: true, AttachStderr: true, Tty: tty, Cmd: ['cscli', ...args] }, timeout);
+  if (c.code === 404) throw new Error(`Conteneur "${C.CROWDSEC_CONTAINER}" introuvable (HTTP 404)`);
+  if (c.code === 409) throw new Error(`Conteneur "${C.CROWDSEC_CONTAINER}" arrêté`);
+  if (c.code !== 201) throw new Error('Docker exec: ' + c.body.toString().slice(0, 300));
+  const id = JSON.parse(c.body).Id;
+  if (!/^[\w-]{1,128}$/.test(String(id || ''))) throw new Error('Docker exec: identifiant invalide');
+  const s = await dk('POST', `/exec/${id}/start`, { Detach: false, Tty: tty }, timeout);
+  const i = JSON.parse((await dk('GET', `/exec/${id}/json`, null, 10000)).body);
+  return { body: s.body, exitCode: Number.isInteger(i.ExitCode) ? i.ExitCode : -1 };
+}
+
+/** Exécution historique (Tty:true, stdout+stderr fusionnés) : lève une erreur 502 si le code de sortie ≠ 0. */
 async function cscli(args) {
   try {
-    const c = await dk('POST', `/containers/${encodeURIComponent(C.CROWDSEC_CONTAINER)}/exec`, { AttachStdout: true, AttachStderr: true, Tty: true, Cmd: ['cscli', ...args] });
-    if (c.code !== 201) throw new Error('Docker exec: ' + c.body.toString().slice(0, 300));
-    const id = JSON.parse(c.body).Id;
-    const s = await dk('POST', `/exec/${id}/start`, { Detach: false, Tty: true });
-    const i = JSON.parse((await dk('GET', `/exec/${id}/json`)).body);
-    const out = s.body.toString();
+    const { body, exitCode } = await execRaw(args, true);
+    const out = body.toString();
     Object.assign(health, { ok: true, at: Date.now(), err: '' });
-    if (i.ExitCode !== 0) { const e = new Error(out.trim().slice(0, 500) || 'cscli code ' + i.ExitCode); e.status = 502; throw e; }
+    if (exitCode !== 0) { const e = new Error(out.trim().slice(0, 500) || 'cscli code ' + exitCode); e.status = 502; throw e; }
     return out;
   } catch (e) {
     if (!e.status) Object.assign(health, { ok: false, at: Date.now(), err: redact(e.message).slice(0, 300) });
@@ -43,14 +83,66 @@ async function cscli(args) {
   }
 }
 
-const socketExists = () => fs.existsSync(C.DOCKER_SOCKET);
+/**
+ * Exécution sans TTY : stdout et stderr séparés (stdout exploitable en JSON).
+ * Ne lève PAS d'erreur sur un code de sortie ≠ 0 : renvoie { stdout, stderr, exitCode }.
+ * Lève 503 si le socket est absent, une erreur Docker sinon.
+ */
+async function cscliJson(args, { timeout = 60000 } = {}) {
+  needSocket();
+  try {
+    const { body, exitCode } = await execRaw(args, false, timeout);
+    const d = demux(body) || { stdout: body.toString('utf8'), stderr: '' };
+    Object.assign(health, { ok: true, at: Date.now(), err: '' });
+    return { ...d, exitCode };
+  } catch (e) {
+    if (!e.status) { Object.assign(health, { ok: false, at: Date.now(), err: redact(e.message).slice(0, 300) }); e.status = 502; }
+    throw e;
+  }
+}
+
+/** Recharge la configuration CrowdSec (SIGHUP au processus principal du conteneur). */
+async function reload() {
+  needSocket();
+  const r = await dk('POST', cpath('/kill?signal=SIGHUP'), null, 10000).catch(e => { e.status = 502; throw e; });
+  if (r.code !== 204 && r.code !== 200) {
+    let m = '';
+    try { m = JSON.parse(r.body).message || ''; } catch { m = r.body.toString().slice(0, 200); }
+    throw bad(`Rechargement de CrowdSec impossible (HTTP ${r.code}) ${m}`.trim(), 502);
+  }
+  return { ok: 1 };
+}
+
+/**
+ * Lit un fichier du conteneur via l'API archive (tar, sans shell) ; renvoie au plus `max` octets
+ * en texte, ou null si absent. Le premier membre « fichier normal » de l'archive est retenu.
+ */
+async function readFile(p, max = 65536) {
+  needSocket();
+  const r = await dk('GET', cpath('/archive?path=' + encodeURIComponent(p)), null, 15000);
+  if (r.code !== 200) return null;
+  const b = r.body;
+  for (let i = 0; i + 512 <= b.length;) {
+    const h = b.subarray(i, i + 512);
+    if (h.every(x => x === 0)) break;
+    const size = parseInt(h.subarray(124, 136).toString('ascii').replace(/\0.*$/, '').trim() || '0', 8) || 0;
+    const type = String.fromCharCode(h[156] || 48);
+    const start = i + 512;
+    if (type === '0' || type === '\0') {
+      const data = b.subarray(start, Math.min(start + size, b.length));
+      return { content: data.subarray(0, max).toString('utf8'), truncated: data.length > max };
+    }
+    i = start + Math.ceil(size / 512) * 512;
+  }
+  return null;
+}
 
 /** Vérifie (avec cache 30 s) que le socket répond et que le conteneur CrowdSec tourne. */
 async function check() {
   if (health.at && Date.now() - health.at < 30000) return health;
   if (!socketExists()) return Object.assign(health, { ok: false, at: Date.now(), err: 'Socket Docker introuvable' });
   try {
-    const r = await dk('GET', `/containers/${encodeURIComponent(C.CROWDSEC_CONTAINER)}/json`, null, 5000);
+    const r = await dk('GET', cpath('/json'), null, 5000);
     if (r.code !== 200) throw new Error(`Conteneur "${C.CROWDSEC_CONTAINER}" introuvable (HTTP ${r.code})`);
     const j = JSON.parse(r.body);
     if (!j.State?.Running) throw new Error(`Conteneur "${C.CROWDSEC_CONTAINER}" arrêté`);
@@ -61,4 +153,4 @@ async function check() {
   return health;
 }
 
-module.exports = { cscli, socketExists, check, health };
+module.exports = { cscli, cscliJson, reload, readFile, demux, socketExists, needSocket, check, health };

@@ -84,6 +84,13 @@
     'URL invalide (http(s)://…)': 'Invalid URL (http(s)://…)', 'URL invalide': 'Invalid URL', 'Valeur invalide : IP, CIDR ou nom de domaine attendu': 'Invalid value: IP, CIDR or domain name expected',
     'canal manquant': 'missing channel', 'Erreur interne (voir les logs du conteneur)': 'Internal error (see container logs)', 'Résolution DNS échouée': 'DNS resolution failed', 'Résolution DNS partielle': 'Partial DNS resolution',
     'Socket Docker introuvable': 'Docker socket not found',
+    // Moteur CrowdSec, hub, simulation, console, filtres sauvegardés (v3)
+    'Nom invalide (lettres, chiffres, . _ @ -, 128 max)': 'Invalid name (letters, digits, . _ @ -, 128 max)', "Nom d'élément du hub invalide": 'Invalid hub item name',
+    'Impossible de supprimer la machine utilisée par cette interface': 'Cannot delete the machine used by this interface', 'Clé API introuvable dans la sortie de cscli': 'API key not found in cscli output',
+    'Réponse cscli invalide (JSON attendu)': 'Invalid cscli response (JSON expected)', 'Élément du hub introuvable': 'Hub item not found', 'Scénario invalide': 'Invalid scenario',
+    'Sortie de cscli simulation status non reconnue': 'Unrecognised cscli simulation status output', 'Option de console invalide': 'Invalid console option',
+    'Vue invalide (alr, dec, map, hs)': 'Invalid view (alr, dec, map, hs)', 'Options de filtre invalides': 'Invalid filter options', 'Sortie Docker trop volumineuse': 'Docker output too large',
+    'Docker exec: identifiant invalide': 'Docker exec: invalid ID',
     'Annuler': 'Cancel', 'Se déconnecter': 'Sign out', 'Administrateur': 'Administrator', 'Lecture seule': 'Read-only', 'Session expirée': 'Session expired', 'Non authentifié': 'Not authenticated', 'Identifiant ou mot de passe incorrect': 'Incorrect username or password', 'Bannir votre propre IP ?': 'Ban your own IP?', 'Bannir quand même': 'Ban anyway', 'Annulé': 'Cancelled', 'Ban refusé : plage trop large (minimum /8 en IPv4, /32 en IPv6)': 'Ban refused: range too broad (minimum /8 for IPv4, /32 for IPv6)', 'Plage trop large (minimum /8 en IPv4, /32 en IPv6)': 'Range too broad (minimum /8 for IPv4, /32 for IPv6)', 'Pays et AS fournis par ipwho.is (IP inconnue des alertes CrowdSec).': 'Country and AS provided by ipwho.is (IP not found in CrowdSec alerts).', 'Date du ban': 'Ban date', 'Durée restante': 'Time left', 'échec': 'failed', 'Confirmer': 'Confirm', 'Valider': 'OK', 'Pays inconnu': 'Unknown country',
   };
 
@@ -123,6 +130,7 @@
     ['En-tête réservé : ', 'Reserved header: '], ["Nom d'en-tête invalide : ", 'Invalid header name: '], ["Valeur d'en-tête invalide : ", 'Invalid header value: '],
     ['Réponse trop volumineuse', 'Response too large'], ['Allowlists indisponibles : ', 'Allowlists unavailable: '], ['Dédoublonnage LAPI : ', 'LAPI deduplication: '],
     ['Conteneur ', 'Container '], ['Ban refusé : cette IP ou plage contient votre propre adresse', 'Ban refused: this IP or range contains your own address'], ['Ban refusé', 'Ban refused'],
+    ['Rechargement de CrowdSec impossible', 'Could not reload CrowdSec'],
   ];
   function tr(m) {
     m = String(m ?? '');
