@@ -12,6 +12,7 @@ services:
       LAPI_URL: "http://192.168.0.X:8080"             # LAPI du Pi5
       MACHINE_ID: "webui"
       MACHINE_PASSWORD: "change-moi"
+      # LAPI_USER_AGENT: "curl/8.14.1"                # certains proxys/LAPI filtrent le User-Agent
       AUTH_USER: "admin"
       AUTH_PASS: "change-moi-aussi"
       # LAPI_BOUNCER_KEY: ""                          # optionnel : dédoublonnage des blocklists vs décisions existantes (cscli bouncers add blocklist-import)
@@ -23,3 +24,8 @@ services:
       AUDIT_FILE: "/data/audit.log"                   # journal des actions (ban, unban, allowlist…)
       DDNS_INTERVAL: "300"                            # secondes entre chaque résolution DNS
       METRICS_URLS: "Pi5=http://192.168.0.X:6060/metrics;TrueNAS=http://192.168.0.Y:6060/metrics;Oracle VPS=http://10.0.0.Z:6060/metrics"
+      # MAP_SERVER_LAT: "48.8566"                   # optionnel : force la latitude du serveur
+      # MAP_SERVER_LON: "2.3522"                    # optionnel : force la longitude du serveur
+      # MAP_SERVER_NAME: "Pi5"                      # nom du serveur (infobulle de la carte)
+      # FEED_MAX_BYTES: "26214400"                  # optionnel : taille max d'un flux de blocklist (25 Mo)
+      # FEED_CONCURRENCY: "3"                       # optionnel : flux téléchargés en parallèle (1-8)

@@ -1,0 +1,107 @@
+/* CrowdSec UI - i18n centralisé.
+ * Les chaînes source sont en français (comme gettext) ; EN fournit la traduction anglaise.
+ * - Contenu dynamique : t('Texte FR') ou T('fr', 'en').
+ * - HTML statique : capturé une fois au démarrage (capture()), puis réappliqué par apply()
+ *   à chaque changement de langue, sans rechargement de page.
+ */
+(function () {
+  'use strict';
+  const EN = {
+    // Navigation / structure
+    'Dashboard': 'Dashboard', 'Carte mondiale': 'World map', 'Décisions': 'Decisions', 'Alertes': 'Alerts', 'Statistiques': 'Statistics', 'Métriques': 'Metrics', 'Paramètres': 'Settings',
+    'Allowlists': 'Allowlists', 'Blocklists': 'Blocklists', 'Notifications': 'Notifications',
+    'Surveillance': 'Monitoring', 'Configuration': 'Configuration', 'Navigation principale': 'Main navigation', 'Aller au contenu': 'Skip to content', 'Menu': 'Menu', 'Fermer': 'Close',
+    'État': 'Status', 'Connexion…': 'Connecting…', 'Période': 'Period', 'Rafraîchir': 'Refresh', 'Thème': 'Theme',
+    '1 h': '1 h', '6 h': '6 h', '24 h': '24 h', '48 h': '48 h', '7 j': '7 d', '30 j': '30 d',
+    'Mode lecture seule : les actions de modification sont désactivées.': 'Read-only mode: changes are disabled.',
+    'Inclure les external blocklists': 'Include external blocklists', 'Inclure les external blocklists (blocklist-import, lists)': 'Include external blocklists (blocklist-import, lists)',
+    // Santé
+    'Docker / cscli': 'Docker / cscli', 'Collecte stats': 'Stats collection', 'DDNS': 'DDNS', 'LAPI': 'LAPI',
+    'Synchronisé': 'Synced', 'Erreur LAPI': 'LAPI error', 'Erreur': 'Error', 'à l\'instant': 'just now', 'jamais': 'never', 'import…': 'importing…', 'absent': 'missing', 'erreur(s)': 'error(s)', 'erreur': 'error',
+    // Dashboard
+    'Alertes dans le temps': 'Alerts over time', 'IPs uniques': 'Unique IPs', 'Pays': 'Country', 'Scénarios': 'Scenarios', 'Bans actifs': 'Active bans', 'Événements': 'Events', 'Couverture': 'Coverage',
+    'Top scénarios': 'Top scenarios', 'Top catégories': 'Top categories', 'Top pays': 'Top countries', 'Top pays bannis': 'Top banned countries', 'Top AS / hébergeurs': 'Top AS / hosting providers', 'Top IPs': 'Top IPs', 'Top AS': 'Top AS', 'Top machines': 'Top machines',
+    'Bans actifs par type/origine': 'Active bans by type/origin', 'Alertes par heure du jour (UTC)': 'Alerts by hour of day (UTC)', 'Aucune donnée': 'No data',
+    'alertes': 'alerts', 'alerte': 'alert', 'alerte(s)': 'alert(s)', 'Cliquer pour filtrer': 'Click to filter', 'Affichage limité aux 50 000 premières décisions : les external blocklists en contiennent davantage.': 'Showing the first 50,000 decisions only: external blocklists contain more.', 'masquées': 'hidden',
+    // Carte
+    'Serveur': 'Server', 'Arcs = attaques récentes': 'Arcs = recent attacks', 'Position du serveur indisponible': 'Server location unavailable', 'Position du serveur indisponible (accès Internet requis).': 'Server location unavailable (Internet access required).',
+    'Chargement de la carte…': 'Loading map…', 'Carte indisponible': 'Map unavailable', 'D3/topojson n\'a pas pu être chargé (CDN inaccessible).': 'D3/topojson could not be loaded (CDN unreachable).', 'Carte mondiale des attaques': 'World attack map',
+    'Infos au survol des arcs': 'Arc info on hover', 'Attaques de la période': 'Attacks in period', 'Filtrer : IP, pays, AS, scénario…': 'Filter: IP, country, AS, scenario…',
+    'Volume d\'attaques': 'Attack volume', 'Faible': 'Low', 'Élevé': 'High', 'Catégorie': 'Category', 'Dernière vue': 'Last seen', 'Décisions actives': 'Active decisions', 'Inspecter': 'Inspect', 'banni': 'banned',
+    'Cliquer sur un arc pour l\'épingler.': 'Click an arc to pin it.', 'Pays filtré': 'Country filter',
+    // Décisions / ban
+    'Bannir une IP / plage': 'Ban an IP / range', 'Bannir': 'Ban', 'Décisions actives (': 'Active decisions (', 'Masquer les doublons': 'Hide duplicates', 'Adresse IP ou CIDR': 'IP address or CIDR', 'Raison': 'Reason',
+    'filtre : ip:1.2 AND type:ban OR country:CN': 'filter: ip:1.2 AND type:ban OR country:CN', 'Filtre': 'Filter', 'Filtre actif ✕': 'Active filter ✕', 'Effacer le filtre': 'Clear filter', 'Champs :': 'Fields:', 'Tout effacer': 'Clear all',
+    'IP': 'IP', 'Type': 'Type', 'Scénario': 'Scenario', 'Origine': 'Origin', 'Durée': 'Duration', 'Débannir': 'Unban', 'Date': 'Date', 'Déc.': 'Dec.', 'Dernière': 'Last', 'Machine': 'Machine', 'AS': 'AS', 'simulé': 'simulated', 'Simulé': 'Simulated',
+    'Aucune décision': 'No decisions', 'Aucune alerte': 'No alerts', 'Exporter CSV': 'Export CSV', 'Exporter JSON': 'Export JSON', 'Lignes par page': 'Rows per page',
+    'Première page': 'First page', 'Page précédente': 'Previous page', 'Page suivante': 'Next page', 'Dernière page': 'Last page',
+    'Ban rapide': 'Quick ban', 'IP ou plage': 'IP or range', 'Durée personnalisée': 'Custom duration', 'ban manuel (web-ui)': 'manual ban (web-ui)',
+    'IP bannie': 'IP banned', 'IP débannie': 'IP unbanned', 'Débannir cette décision ?': 'Remove this decision?', 'Valeur': 'Value', 'Identifiant': 'ID',
+    // Alertes
+    'Requête': 'Query', 'Filtres sauvegardés…': 'Saved filters…', '★ Sauver ce filtre': '★ Save this filter', 'Supprimer le filtre sauvegardé': 'Delete saved filter', 'Grouper par IP': 'Group by IP',
+    'scenario:ssh AND country:CN OR as:ovh': 'scenario:ssh AND country:CN OR as:ovh', 'Nom du filtre': 'Filter name', 'Filtre sauvegardé': 'Filter saved', 'Filtre supprimé': 'Filter deleted', 'Supprimer le filtre ?': 'Delete filter?',
+    'Supprimer l\'alerte': 'Delete alert', 'Supprimer cette alerte ?': 'Delete this alert?', 'Alerte supprimée': 'Alert deleted', 'Événements (25 max)': 'Events (25 max)', 'Copier l\'IP': 'Copy IP', 'Copié': 'Copied', 'Copie impossible': 'Copy failed',
+    'Décisions actives sur cette IP': 'Active decisions on this IP', 'Aucune décision active': 'No active decisions', 'Alertes récentes de cette IP': 'Recent alerts from this IP', 'Plage': 'Range', 'Ajouter à l\'allowlist': 'Add to allowlist',
+    // Allowlists
+    'Ajouter à une allowlist': 'Add to an allowlist', 'Un nom de domaine est résolu automatiquement et son IP est gardée à jour dans la liste (DDNS). Les bans existants sur l\'IP ajoutée sont retirés.': 'A domain name is resolved automatically and its IP is kept up to date in the list (DDNS). Existing bans on the added IP are removed.',
+    'Nouvelle allowlist': 'New allowlist', 'Créer': 'Create', 'Vérifier une IP': 'Check an IP', 'Vérifier': 'Check', 'Domaines DDNS suivis': 'Tracked DDNS domains', 'Resynchroniser': 'Resync', 'Socket Docker introuvable : lecture seule (voir docker-compose.yml).': 'Docker socket not found: read-only (see docker-compose.yml).',
+    'Description': 'Description', 'Expire': 'Expires', 'Ajouté': 'Added', 'Jamais': 'Never', 'Retirer': 'Remove', 'Domaine': 'Domain', 'Liste': 'List', 'IPs actuelles': 'Current IPs', 'Dernière vérif.': 'Last check', 'Supprimer': 'Delete', 'Expiration': 'Expiration',
+    'Retirer de l\'allowlist ?': 'Remove from allowlist?', 'Arrêter le suivi DDNS ?': 'Stop DDNS tracking?', 'Action effectuée': 'Done', 'IP présente dans une allowlist': 'IP is in an allowlist', 'IP absente des allowlists': 'IP is not in any allowlist',
+    // Stats
+    '7 jours': '7 days', '30 jours': '30 days', '90 jours': '90 days', 'Collecte horaire : l\'historique se remplit dès le premier démarrage.': 'Hourly collection: history fills up from the first start.',
+    'alertes sans décision': 'alerts without decision', 'vs période préc.': 'vs previous period', 'Activité par jour': 'Activity per day', 'Récidivistes (≥ 3 jours)': 'Repeat offenders (≥ 3 days)', 'Machines silencieuses (actives période préc.)': 'Silent machines (active previous period)', 'nouveau': 'new',
+    // Métriques
+    'Aucune source. Définis METRICS_URLS dans docker-compose.yml.': 'No sources. Set METRICS_URLS in docker-compose.yml.', 'Combiné': 'Combined', 'Appels API LAPI': 'LAPI API calls', 'Hits whitelist': 'Whitelist hits', 'Événements lus': 'Events read', 'Parsés avec succès': 'Parsed successfully',
+    'Machines (API LAPI)': 'Machines (LAPI API)', 'Bouncers (API LAPI)': 'Bouncers (LAPI API)', 'Sources de logs / parsers': 'Log sources / parsers', 'Latence LAPI': 'LAPI latency', 'Temps de parsing': 'Parsing time', 'Source': 'Source', 'Méthode': 'Method', 'Route': 'Route', 'Appels': 'Calls', 'Bouncer': 'Bouncer', 'Fichier': 'File', 'Lus': 'Read', 'Actuel': 'Current', 'Instanciés': 'Instantiated', 'Overflow': 'Overflow', 'Versés': 'Poured', 'Expirés': 'Expired', 'Endpoint': 'Endpoint', 'Requêtes': 'Requests', 'Moy. (ms)': 'Avg. (ms)', 'Moy. (µs)': 'Avg. (µs)', 'OK': 'OK', 'KO': 'KO',
+    // Notifications
+    'Canaux': 'Channels', 'Règles': 'Rules', 'Historique d\'envoi': 'Delivery history', 'Nom': 'Name', 'Canal': 'Channel', 'Fenêtre / seuil': 'Window / threshold', 'Tester': 'Test', 'Actif': 'Active', 'Inactif': 'Inactive', 'Ajouter': 'Add',
+    'Disponibilité LAPI': 'LAPI availability', 'Seuil d\'alertes': 'Alert threshold', 'Pic d\'alertes': 'Alert spike', 'Nouvelle alerte': 'New alert', 'Nouveau ban': 'New ban', 'Nouveau CVE': 'New CVE', 'aucune': 'none',
+    'URL': 'URL', 'Token': 'Token', 'Topic ntfy': 'ntfy topic', 'Fenêtre (min)': 'Window (min)', 'Seuil': 'Threshold', 'Filtre scénario': 'Scenario filter', 'En-têtes': 'Headers', 'Titre': 'Title', 'Règle': 'Rule',
+    'En-têtes HTTP (un par ligne : Nom: valeur)': 'HTTP headers (one per line: Name: value)', 'token / clé': 'token / key', 'Vider l\'historique': 'Clear history', 'Vider l\'historique d\'envoi ?': 'Clear delivery history?', 'Rechercher…': 'Search…', 'Tous': 'All',
+    'Supprimer ce canal et ses règles ?': 'Delete this channel and its rules?', 'Supprimer cette règle ?': 'Delete this rule?', 'Envoyé': 'Sent', 'Ligne d\'en-tête invalide': 'Invalid header line',
+    'ntfy / apprise / webhook : le token est envoyé en': 'ntfy / apprise / webhook: the token is sent as', '. Gotify : en-tête': '. Gotify: header', '. Les secrets ne sont jamais renvoyés au navigateur.': '. Secrets are never sent back to the browser.',
+    // Blocklists
+    'Flux (cochés = importés)': 'Feeds (checked = imported)', 'Ajouter un flux personnalisé': 'Add a custom feed', 'Commentaire': 'Comment', 'Colonne': 'Column', 'Rechercher un flux…': 'Search feeds…', 'Actifs': 'Enabled', 'En erreur': 'Failing',
+    'nom': 'name', 'URL d\'une liste d\'IP / CIDR': 'URL of an IP / CIDR list', 'URL (https://…)': 'URL (https://…)', 'topic ntfy': 'ntfy topic', 'fenêtre (min)': 'window (min)', 'seuil (alertes ou sec.)': 'threshold (alerts or sec.)', 'filtre scénario': 'scenario filter', 'description': 'description', 'expire (ex: 7d)': 'expires (e.g. 7d)', 'IP, CIDR ou domaine (DDNS)': 'IP, CIDR or domain (DDNS)', '1.2.3.4 ou 1.2.3.0/24': '1.2.3.4 or 1.2.3.0/24', 'raison (optionnel)': 'reason (optional)', 'caractère de commentaire': 'comment character', 'colonne de l\'IP': 'IP column', 'ex: 4h, 7d': 'e.g. 4h, 7d',
+    'Import de blocklists': 'Blocklist import', 'Import automatique': 'Automatic import', 'Preset': 'Preset', 'Intervalle (min)': 'Interval (min)', 'Max IPs': 'Max IPs', 'Notif': 'Notify', 'Enregistrer': 'Save', 'Importer maintenant': 'Import now', 'Simulation': 'Simulation', 'Purger les IPs importées': 'Purge imported IPs',
+    'Flux': 'Feed', 'Lues': 'Read', 'Nouvelles': 'New', 'Ignorées': 'Skipped', 'Envoyées': 'Pushed', 'Dernière exécution': 'Last run', 'Aucun import': 'No import', 'Import en cours…': 'Import running…', 'IPs suivies': 'tracked IPs', 'flux': 'feeds',
+    'dédoublonnage, allowlists respectées': 'deduplication, allowlists respected', 'Dernier': 'Last', 'envoyées': 'sent', 'ignorées': 'skipped', 'erreurs': 'errors', 'prochain': 'next', 'dédoublonnage LAPI inactif (LAPI_BOUNCER_KEY)': 'LAPI deduplication inactive (LAPI_BOUNCER_KEY)',
+    'Lancer l\'import maintenant ?': 'Start the import now?', 'Supprimer toutes les décisions importées (origine blocklist-import) ?': 'Delete all imported decisions (origin blocklist-import)?', 'Supprimer ce flux personnalisé ?': 'Delete this custom feed?', 'Enregistré': 'Saved', 'Import lancé': 'Import started', 'Lancer': 'Start', 'Purger': 'Purge',
+    '0 = illimité (embedded : 15000)': '0 = unlimited (embedded: 15000)', 'Aucun flux': 'No feeds',
+    // Paramètres / divers
+    'Langue de l\'interface': 'Interface language', 'Appliquée immédiatement, sans rechargement.': 'Applied immediately, no reload.', 'Position du serveur': 'Server location', 'Détectée automatiquement à partir de l\'IP du serveur.': 'Detected automatically from the server IP.', 'Actualiser': 'Refresh',
+    'Afficher plus': 'Show more', 'Apparence': 'Appearance', 'Sombre': 'Dark', 'Clair': 'Light', 'Système': 'System', 'Chargement…': 'Loading…', 'Position indisponible (accès Internet requis).': 'Location unavailable (Internet access required).', 'Position indisponible': 'Location unavailable',
+    'Annuler': 'Cancel', 'Date du ban': 'Ban date', 'Durée restante': 'Time left', 'échec': 'failed', 'Confirmer': 'Confirm', 'Valider': 'OK', 'Pays inconnu': 'Unknown country',
+  };
+
+  let lang = (() => { try { return localStorage.getItem('lang') === 'en' ? 'en' : 'fr'; } catch { return 'fr'; } })();
+  const origText = [], origAttr = [];
+  const ATTRS = ['placeholder', 'title', 'aria-label'];
+
+  const t = fr => (lang === 'en' ? (EN[fr] ?? fr) : fr);
+  const T = (fr, en) => (lang === 'en' ? en : fr);
+
+  /** Mémorise une seule fois les textes/attributs statiques traduisibles. */
+  function capture(root = document.body) {
+    const w = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+      acceptNode(n) { const p = n.parentElement; return !p || /^(SCRIPT|STYLE|TEXTAREA)$/.test(p.tagName) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT; },
+    });
+    let n;
+    while ((n = w.nextNode())) { const raw = n.nodeValue, key = raw.trim(); if (key && EN[key] != null) origText.push({ n, raw, key }); }
+    root.querySelectorAll(ATTRS.map(a => `[${a}]`).join(',')).forEach(el => {
+      for (const a of ATTRS) { const v = el.getAttribute(a); if (v && EN[v.trim()] != null) origAttr.push({ el, a, v }); }
+    });
+  }
+  function apply() {
+    for (const o of origText) o.n.nodeValue = lang === 'en' ? o.raw.replace(o.key, EN[o.key]) : o.raw;
+    for (const o of origAttr) o.el.setAttribute(o.a, lang === 'en' ? EN[o.v.trim()] : o.v);
+    document.documentElement.lang = lang;
+  }
+  function setLang(l) {
+    lang = l === 'en' ? 'en' : 'fr';
+    try { localStorage.setItem('lang', lang); } catch {}
+    apply();
+  }
+
+  window.I18N = { t, T, capture, apply, setLang, EN, get lang() { return lang; } };
+})();

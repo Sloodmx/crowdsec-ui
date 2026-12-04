@@ -1,5 +1,307 @@
-1. Sur le Pi5 : docker exec crowdsec cscli machines add webui -p 'change-moi'
-2. Édite docker-compose.yml (LAPI_URL, mots de passe, METRICS_URLS)
-3. Métriques : dans config.yaml de chaque CrowdSec, prometheus.listen_addr: 0.0.0.0 (port 6060), puis restart
-4. docker compose up -d --build  ->  http://IP:3000
-Allowlists : écriture via `docker exec crowdsec cscli allowlists ...` (socket Docker). Doit tourner sur la même machine que le LAPI.
+# CrowdSec Web UI
+
+A lightweight, self-hosted web dashboard for [CrowdSec](https://www.crowdsec.net/). It shows your alerts and active decisions, maps attacks on a world map, manages allowlists and dynamic-DNS entries, imports public blocklists, sends notifications and aggregates Prometheus metrics from several CrowdSec agents.
+
+- **No build step, no dependencies.** The server is plain Node.js and the frontend is vanilla JavaScript.
+- **Single container.** It talks to your CrowdSec Local API (LAPI) as a machine, and to `cscli` through the Docker socket.
+- **Bilingual.** French and English, switchable live. Dark, light and system themes.
+
+---
+
+## Table of contents
+
+- [Features](#features)
+- [Requirements](#requirements)
+- [Quick start](#quick-start)
+- [Configuration](#configuration)
+- [Metrics from multiple agents](#metrics-from-multiple-agents)
+- [External blocklists](#external-blocklists)
+- [Security](#security)
+- [API](#api)
+- [Project structure](#project-structure)
+- [Data and persistence](#data-and-persistence)
+- [Troubleshooting](#troubleshooting)
+
+---
+
+## Features
+
+### Monitoring
+- **Dashboard:** KPIs (alerts, unique IPs, countries, scenarios, active bans, coverage, events), an alerts-over-time chart with hover tooltips, and top rankings (scenarios, categories, countries, banned countries, AS / hosting providers, IPs, ban type and origin, hour of day).
+- **Click to filter:** click a country, scenario, IP, AS or category on the dashboard to open the matching Alerts or Decisions view, already filtered.
+- **World map** (vector, no tiles, no API key):
+  - countries shaded red by attack volume;
+  - animated arcs from each source IP to your server;
+  - hover an arc for details (IP, country, AS, scenario, category, alert and decision counts, last seen), or click it to pin the details with *Inspect* and *Ban* actions;
+  - a table of attacks for the selected time window under the map, filterable by clicking a country.
+- **Alerts:** a query language (`scenario:ssh AND country:CN OR as:ovh`), removable active-filter chips, field shortcuts, saved filters, group by IP, column sorting, pagination, and CSV / JSON export.
+- **Decisions:** ban date, human-readable remaining time, sorting, de-duplication, pagination, and CSV / JSON export.
+- **Statistics:** daily history (7, 30 or 90 days) with comparison to the previous period, repeat offenders, and machines that went silent.
+- **Metrics:** Prometheus metrics aggregated from several CrowdSec instances (parsers, buckets, LAPI latency, bouncers, machines).
+
+### Response
+- **Quick ban:** from any IP, choose a preset duration (1h, 24h, 7d, 30d) or a custom one, a type (`ban`, `captcha`, `throttle`) and a reason.
+- **IP details:** active decisions covering the IP, recent alerts, country, AS and range, plus a copy button that also works over plain HTTP.
+- **One-click unban** and allowlist removal, always behind a confirmation dialog that shows the exact target.
+- **Allowlists:** create lists, add or remove IPs and CIDR ranges with an optional expiry, and check whether an IP is allowlisted. Adding an IP also lifts its existing bans.
+- **Dynamic DNS:** add a domain name; its A and AAAA records are re-resolved on a schedule and the allowlist is kept in sync.
+
+### Automation
+- **Blocklist import:** 29 built-in public feeds (Spamhaus DROP, Firehol, IPsum, Blocklist.de, AbuseIPDB, Emerging Threats…) plus custom feeds.
+  - Feeds are de-duplicated, allowlists are respected, and a dry-run mode is available.
+  - Live progress, plus per-feed status: last run, IPs read, new, skipped, pushed, full error message.
+- **Notifications:**
+  - Channels: ntfy, Gotify, generic webhooks and Apprise, with custom HTTP headers.
+  - Rules: alert threshold, alert spike, new alert, new ban, new CVE, LAPI availability.
+  - Delivery history can be searched and cleared.
+
+### Operations
+- **Health panel:** LAPI connectivity and response time, Docker / `cscli` access, last statistics collection, DDNS status and blocklist import status.
+- **Read-only mode:** for the whole instance, or for a dedicated viewer account.
+- **Audit log** of every change, in JSON Lines format.
+
+---
+
+## Requirements
+
+- Docker and Docker Compose.
+- A running CrowdSec instance whose LAPI is reachable from the container.
+- For allowlist and DDNS writes: the UI must run **on the same host as the CrowdSec LAPI container**, with access to the Docker socket (it runs `cscli` through `docker exec`).
+- Outbound Internet access from the browser to load D3 and the world map from jsDelivr / unpkg and flag images from flagcdn.com. The server needs it to geolocate itself (`ipwho.is`) and to download blocklists.
+
+---
+
+## Quick start
+
+**1. Register a machine for the UI** on the host running the LAPI:
+
+```bash
+docker exec crowdsec cscli machines add webui -p 'change-me'
+```
+
+**2. Edit `docker-compose.yml`.** At minimum set `LAPI_URL`, `MACHINE_PASSWORD`, `AUTH_PASS` and, optionally, `METRICS_URLS`:
+
+```yaml
+services:
+  crowdsec-ui:
+    build: .
+    container_name: crowdsec-ui
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./data:/data                                  # persistent state
+      - /var/run/docker.sock:/var/run/docker.sock     # required for allowlists (cscli)
+    environment:
+      LAPI_URL: "http://192.168.0.10:8080"
+      MACHINE_ID: "webui"
+      MACHINE_PASSWORD: "change-me"
+      AUTH_USER: "admin"
+      AUTH_PASS: "a-strong-password"
+      CROWDSEC_CONTAINER: "crowdsec"
+      METRICS_URLS: "Pi5=http://192.168.0.10:6060/metrics;VPS=http://10.0.0.2:6060/metrics"
+```
+
+**3. Start it:**
+
+```bash
+docker compose up -d --build
+```
+
+**4. Open** `http://<host>:3000` and sign in with `AUTH_USER` / `AUTH_PASS`.
+
+> Put the UI behind a reverse proxy with TLS if it is reachable from outside your LAN. HTTP Basic credentials are only encoded, not encrypted.
+
+---
+
+## Configuration
+
+All settings are environment variables. Only the LAPI credentials are mandatory.
+
+| Variable | Default | Description |
+|---|---|---|
+| `LAPI_URL` | `http://crowdsec:8080` | CrowdSec Local API URL. |
+| `MACHINE_ID` | (none, required) | Machine name registered with `cscli machines add`. |
+| `MACHINE_PASSWORD` | (none, required) | Password of that machine. |
+| `LAPI_USER_AGENT` | `curl/8.14.1` | User-Agent sent to the LAPI (some proxies filter it). |
+| `LAPI_BOUNCER_KEY` | (none) | Optional bouncer key (`cscli bouncers add blocklist-import`). Used to skip IPs that are already banned during blocklist imports. |
+| `AUTH_USER` / `AUTH_PASS` | (none) | Admin account (HTTP Basic). If `AUTH_USER` is empty, the UI is unauthenticated. |
+| `READONLY_USER` / `READONLY_PASS` | (none) | Optional read-only account. |
+| `READ_ONLY` | `false` | `true` disables every write action for everyone. |
+| `CROWDSEC_CONTAINER` | `crowdsec` | Name of the CrowdSec container used for `cscli`. |
+| `DOCKER_SOCKET` | `/var/run/docker.sock` | Path of the Docker socket inside the container. |
+| `DATA_DIR` | `/data` | Where state files are stored. |
+| `AUDIT_FILE` | (none) | Path of the audit log, e.g. `/data/audit.log`. |
+| `STATS_DAYS` | `90` | Days of history to keep. |
+| `DDNS_INTERVAL` | `300` | Seconds between DNS re-resolutions (minimum 30). |
+| `METRICS_URLS` | (none) | `Name=URL;Name=URL` list of Prometheus endpoints. |
+| `MAP_SERVER_LAT` / `MAP_SERVER_LON` | auto | Force the server position on the map. |
+| `MAP_SERVER_NAME` | auto | Server name shown in the map tooltip. |
+| `FEED_MAX_BYTES` | `26214400` | Maximum size of a downloaded blocklist (25 MB). |
+| `FEED_CONCURRENCY` | `3` | Blocklist feeds downloaded in parallel (1 to 8). |
+| `PORT` | `3000` | HTTP port inside the container. |
+
+The server position is detected automatically from the public IP of the LAPI host, or from the container's own IP, via `ipwho.is` (no key required).
+
+---
+
+## Metrics from multiple agents
+
+On each CrowdSec instance, expose Prometheus metrics in `config.yaml`:
+
+```yaml
+prometheus:
+  enabled: true
+  level: full
+  listen_addr: 0.0.0.0
+  listen_port: 6060
+```
+
+Restart CrowdSec, then list every endpoint in `METRICS_URLS`. The **Metrics** page can show one source at a time or all of them combined.
+
+---
+
+## External blocklists
+
+Bulk imports can add tens of thousands of decisions and drown out real attacks. They are therefore **hidden by default** everywhere: dashboard, map, alerts, decisions and statistics. A toggle in the top bar, **Include external blocklists**, shows them again. A badge next to it shows how many decisions are hidden and breaks them down by origin on hover.
+
+A decision is treated as an external blocklist when **any** of these is true:
+
+- its origin is `blocklist-import` (this UI), `cscli-import` (`cscli decisions import`) or `lists` (CrowdSec Console blocklists);
+- its scenario or reason mentions a blocklist or an import (`external/blocklist (…)`, `external_blocklist`, `import …`, `lists:…`);
+- it belongs to an alert with 50 or more decisions, or to an alert whose source is `0.0.0.0`. CrowdSec agents create one decision per alert; only bulk imports create hundreds at once.
+
+Community decisions from CAPI are always hidden.
+
+> **Performance note.** The LAPI returns every alert with *all* of its decisions, and there is no way to exclude imports in the query. Large imports therefore make each LAPI call slow, which matters most on a Raspberry Pi. The UI works around this with an always-warm server cache: data is refreshed in the background, and the page is served from memory. The sidebar shows how long the last full LAPI load took.
+
+---
+
+## Security
+
+- **Authentication:** strict HTTP Basic parsing and constant-time credential comparison. A client IP is blocked for 10 minutes after 20 failed attempts.
+- **CSRF protection:** every write request must carry the header `X-Requested-With: crowdsec-ui`. The UI sends it automatically. For scripts:
+  ```bash
+  curl -u admin:pass -H 'X-Requested-With: crowdsec-ui' -H 'Content-Type: application/json' \
+       -X POST http://host:3000/api/ban -d '{"ip":"203.0.113.7","duration":"24h","type":"ban"}'
+  ```
+- **Security headers:** strict `Content-Security-Policy` (no inline scripts), `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`.
+- **Secrets:** notification tokens and custom header values are never returned to the browser. They are masked in logs, error messages and the audit log. State files are written with `0600` permissions.
+- **Input validation:** IPs and CIDR ranges, durations (up to 3650 days), list names, URLs (`http` / `https` only), HTTP header names and values, and numeric ranges are all checked. Blocklist downloads are size-capped and run with limited concurrency.
+- **No shell:** `cscli` is executed through the Docker API with an argument array, never a shell string.
+
+> Mounting the Docker socket gives the container root-equivalent access to the host. Only expose the UI to trusted users, and use `READ_ONLY=true` or a read-only account where writes are not needed.
+
+---
+
+## API
+
+All endpoints are under `/api` and require authentication. Write endpoints (marked ✎) also require the `X-Requested-With: crowdsec-ui` header.
+
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/api/health` | Status of LAPI, Docker, statistics, DDNS and blocklists. |
+| GET | `/api/data?hours=48&ext=0` | Alerts and active decisions for a period (`ext=1` includes external blocklists). |
+| GET | `/api/config[?refresh]` | Server position for the map. |
+| GET | `/api/ipinfo?ip=` | Active decisions and recent alerts for an IP or range. |
+| POST ✎ | `/api/ban` | `{ip, duration, type, reason}` |
+| DELETE ✎ | `/api/unban?ip=` | Remove all decisions for an IP or range. |
+| DELETE ✎ | `/api/decision/:id` | Remove one decision. |
+| GET / DELETE ✎ | `/api/alert/:id` | Alert details, or delete the alert. |
+| GET | `/api/allowlists` | Lists, items and tracked DDNS domains. |
+| POST ✎ | `/api/allowlists/add` · `/remove` · `/create` | Manage allowlists. |
+| GET | `/api/allowlists/check?ip=` | Check whether an IP is allowlisted. |
+| POST ✎ / DELETE ✎ | `/api/ddns/sync` · `/api/ddns?list=&domain=` | Resync, or stop tracking a domain. |
+| GET | `/api/history` | Daily statistics. |
+| GET / POST ✎ / DELETE ✎ | `/api/filters` | Saved alert filters. |
+| GET / POST ✎ | `/api/notif` | Channels, rules and log; operations `addChannel`, `updateChannel`, `delChannel`, `addRule`, `delRule`, `toggle`, `test`, `clearLog`. |
+| GET / POST ✎ | `/api/blocklists` | Configuration and feed status; operations `cfg`, `toggle`, `addCustom`, `delCustom`, `run`, `purge`. |
+| GET | `/api/metrics` | Parsed Prometheus metrics from every `METRICS_URLS` source. |
+
+JSON responses are gzip-compressed when the client accepts it.
+
+---
+
+## Project structure
+
+```
+server.js            HTTP server: auth, security headers, routing, static files
+src/
+  config.js          environment variables
+  util.js            validation, locks, size-capped reads, secret redaction
+  store.js           atomic JSON persistence (temp file + fsync + rename, per-file queue)
+  lapi.js            LAPI client, external-blocklist classification, always-warm cache
+  docker.js          cscli through the Docker socket
+  allowlists.js      allowlists and DDNS
+  stats.js           hourly statistics collection
+  notify.js          notification channels, rules and log
+  blocklists.js      blocklist import
+  geo.js             server geolocation
+  metrics.js         Prometheus scraping
+  settings.js        saved filters
+  audit.js           audit log
+public/
+  index.html         markup
+  app.css            design tokens and components (dark / light)
+  i18n.js            French / English strings
+  app.js             application logic
+```
+
+---
+
+## Data and persistence
+
+Everything is stored in `DATA_DIR` (`./data` on the host by default):
+
+| File | Content |
+|---|---|
+| `stats.json` | Daily aggregated statistics |
+| `ddns.json` | Tracked DDNS domains and their resolved IPs |
+| `notif.json` | Notification channels (including secrets), rules and log |
+| `blocklists.json` | Blocklist configuration and per-feed status |
+| `blocklist-state.json` | Imported IPs and their expiry |
+| `settings.json` | Saved alert filters |
+| `audit.log` | Audit trail (if `AUDIT_FILE` is set) |
+
+Writes are atomic and serialized per file, and background jobs never overlap. On `SIGTERM` (for example `docker compose down`), pending writes are flushed before the process exits.
+
+---
+
+## Troubleshooting
+
+### "LAPI login refused (401)"
+
+The LAPI was reached, but it rejected the credentials. Check, in order:
+
+1. The UI logs show the URL, the `MACHINE_ID` and the LAPI response:
+   `docker compose logs crowdsec-ui`
+2. The machine exists:
+   `docker exec crowdsec cscli machines list`
+3. Use the credentials CrowdSec generated itself:
+   `docker exec crowdsec cat /etc/crowdsec/local_api_credentials.yaml`
+   Set its `login` as `MACHINE_ID` and its `password` as `MACHINE_PASSWORD`.
+4. Recreate the machine (this resets its password):
+   `docker exec crowdsec cscli machines add webui -p 'change-me' --force`
+5. Test the LAPI directly:
+   ```bash
+   curl -s -X POST http://LAPI_HOST:8080/v1/watchers/login \
+     -H 'Content-Type: application/json' \
+     -d '{"machine_id":"webui","password":"change-me","scenarios":[]}'
+   ```
+6. If the LAPI is behind a reverse proxy, the 401 may come from the proxy, not from CrowdSec.
+
+### Allowlist actions fail / "Docker socket not found"
+Mount `/var/run/docker.sock`, make sure `CROWDSEC_CONTAINER` matches the actual container name, and run the UI on the same host as the LAPI.
+
+### External blocklists are still visible
+Check which origins your decisions use:
+```bash
+docker exec crowdsec cscli decisions list -o json | grep -o '"origin":"[^"]*"' | sort | uniq -c
+```
+Then open an issue with the output so the detection can be extended.
+
+### The page is slow to load
+Look at the LAPI time in the sidebar health panel. A high value, several seconds or more, usually means very large imported blocklists. Reduce overlapping feeds, or lower their volume with the *Max IPs* setting.
+
+### The world map does not load
+The browser must be able to reach `cdn.jsdelivr.net` (D3, world-atlas) or `unpkg.com`.
