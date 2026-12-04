@@ -13,6 +13,7 @@ A lightweight, self-hosted web dashboard for [CrowdSec](https://www.crowdsec.net
 - [Features](#features)
 - [Requirements](#requirements)
 - [Quick start](#quick-start)
+- [Prebuilt Docker image](#prebuilt-docker-image)
 - [Configuration](#configuration)
 - [Metrics from multiple agents](#metrics-from-multiple-agents)
 - [External blocklists](#external-blocklists)
@@ -113,6 +114,38 @@ docker compose up -d --build
 > Put the UI behind a reverse proxy with TLS if it is reachable from outside your LAN. HTTP Basic credentials are only encoded, not encrypted.
 
 ---
+
+## Prebuilt Docker image
+
+A GitHub Actions workflow (`.github/workflows/docker.yml`) builds and publishes a multi-architecture image (`linux/amd64` and `linux/arm64`, so it runs on a Raspberry Pi) to GitHub Container Registry.
+
+| Event | Published tags |
+|---|---|
+| Push to `main` | `latest`, `main`, `sha-<commit>` |
+| Git tag `v2.2.0` | `2.2.0`, `2.2`, `2` |
+| Pull request | built only, nothing published |
+
+To use it instead of building locally, replace `build: .` with `image:` in `docker-compose.yml`:
+
+```yaml
+services:
+  crowdsec-ui:
+    image: ghcr.io/sloodmx/crowdsec-ui:latest   # or a fixed version, e.g. :2.2.0
+```
+
+Then update with:
+
+```bash
+docker compose pull && docker compose up -d
+```
+
+To publish a versioned release, push a tag:
+
+```bash
+git tag v2.2.0 && git push origin v2.2.0
+```
+
+Images carry an SBOM and build provenance attestations. Dependabot keeps the GitHub Actions and the Node base image up to date.
 
 ## Configuration
 
