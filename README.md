@@ -109,9 +109,9 @@ services:
 docker compose up -d --build
 ```
 
-**4. Open** `http://<host>:3000` and sign in with `AUTH_USER` / `AUTH_PASS`.
+**4. Open** `http://<host>:3000` and sign in on the login page with `AUTH_USER` / `AUTH_PASS`.
 
-> Put the UI behind a reverse proxy with TLS if it is reachable from outside your LAN. HTTP Basic credentials are only encoded, not encrypted.
+> Put the UI behind a reverse proxy with TLS if it is reachable from outside your LAN: without HTTPS, the password and the session cookie travel in clear text.
 
 ---
 
@@ -219,7 +219,8 @@ A full security audit was done for v2.2.0. See **[SECURITY.md](SECURITY.md)** fo
 
 In short:
 
-- **Authentication:** strict HTTP Basic parsing and constant-time credential comparison. A client IP is blocked for 10 minutes after 20 failed attempts; failures and lockouts are written to the audit log. Behind a reverse proxy, set `TRUST_PROXY=true`.
+- **Authentication:** a login page creates a session stored in an `HttpOnly`, `SameSite=Strict` cookie (`Secure` over HTTPS). Sessions end after 12 h of inactivity or 24 h, or last up to 30 days with *Remember me*, and the sidebar has a sign-out button. Credentials are compared in constant time. A client IP is blocked for 10 minutes after 20 failed attempts, and logins, logouts and failures are written to the audit log. Behind a reverse proxy, set `TRUST_PROXY=true`.
+- **Scripts:** API calls can still authenticate with HTTP Basic (`curl -u user:pass`); the browser never shows the native login pop-up.
 - **CSRF protection:** every write request must carry the header `X-Requested-With: crowdsec-ui`. The UI sends it automatically. For scripts:
   ```bash
   curl -u admin:pass -H 'X-Requested-With: crowdsec-ui' -H 'Content-Type: application/json' \
@@ -234,10 +235,13 @@ In short:
 
 ## API
 
-All endpoints are under `/api` and require authentication. Write endpoints (marked ✎) also require the `X-Requested-With: crowdsec-ui` header.
+All endpoints are under `/api` and require authentication: a session cookie (from the login page) or HTTP Basic credentials for scripts. Write endpoints (marked ✎) also require the `X-Requested-With: crowdsec-ui` header.
 
 | Method | Endpoint | Description |
 |---|---|---|
+| POST | `/api/login` | `{user, pass, remember}`. Creates a session cookie (requires the `X-Requested-With` header). |
+| POST | `/api/logout` | Ends the current session. |
+| GET | `/api/me` | Current user, role (`admin` / `ro`) and authentication method. |
 | GET | `/api/health` | Status of LAPI, Docker, statistics, DDNS and blocklists. |
 | GET | `/api/data?hours=48&ext=0` | Alerts and active decisions for a period (`ext=1` includes external blocklists). |
 | GET | `/api/config[?refresh]` | Server position for the map. |
@@ -266,6 +270,7 @@ JSON responses are gzip-compressed when the client accepts it.
 server.js            HTTP server: auth, security headers, routing, static files
 src/
   config.js          environment variables
+  sessions.js        login sessions (hashed random tokens, cookie)
   util.js            validation, locks, size-capped reads, secret redaction
   store.js           atomic JSON persistence (temp file + fsync + rename, per-file queue)
   lapi.js            LAPI client, external-blocklist classification, always-warm cache
@@ -280,6 +285,7 @@ src/
   audit.js           audit log
 public/
   index.html         markup
+  login.html         sign-in page (login.js)
   app.css            design tokens and components (dark / light)
   i18n.js            English / French strings
   app.js             application logic

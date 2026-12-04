@@ -19,6 +19,7 @@ const blocklists = require('./src/blocklists');
 const geo = require('./src/geo');
 const metrics = require('./src/metrics');
 const settings = require('./src/settings');
+const sessions = require('./src/sessions');
 
 /* ---------- Fichiers statiques (liste blanche, chargés au démarrage) ---------- */
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.png': 'image/png' };
@@ -33,16 +34,17 @@ try {
 } catch (e) { console.error('public/ introuvable :', e.message); }
 /* Version + anti-cache : index.html référence app.js?v=<empreinte>, donc tout nouveau déploiement
    force le navigateur à recharger les scripts et la feuille de style. */
-const VERSION = '2.2.0';
-(() => {
-  const idx = STATIC.get('/index.html');
-  if (!idx) return;
+const VERSION = '2.3.0';
+/* Pour index.html et login.html : références vers les ressources avec empreinte (?v=…) + version. */
+for (const page of ['/index.html', '/login.html']) {
+  const idx = STATIC.get(page);
+  if (!idx) continue;
   let html = idx.body.toString('utf8');
-  for (const f of ['/app.css', '/i18n.js', '/app.js', '/d3.min.js', '/topo.js']) { const a = STATIC.get(f); if (a) html = html.split(`"${f}"`).join(`"${f}?v=${a.etag.slice(1, 9)}"`); }
+  for (const f of ['/app.css', '/i18n.js', '/app.js', '/d3.min.js', '/topo.js', '/login.js']) { const a = STATIC.get(f); if (a) html = html.split(`"${f}"`).join(`"${f}?v=${a.etag.slice(1, 9)}"`); }
   html = html.replace('</head>', `<meta name="app-version" content="${VERSION}">\n</head>`);
   const body = Buffer.from(html);
-  STATIC.set('/index.html', { ...idx, body, gz: zlib.gzipSync(body), etag: '"' + crypto.createHash('sha1').update(body).digest('hex').slice(0, 16) + '"' });
-})();
+  STATIC.set(page, { ...idx, body, gz: zlib.gzipSync(body), etag: '"' + crypto.createHash('sha1').update(body).digest('hex').slice(0, 16) + '"' });
+}
 
 const SEC_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
@@ -81,16 +83,37 @@ function parseBasic(h) {
   if (i < 1) return null;
   return { user: s.slice(0, i), pass: s.slice(i + 1) };
 }
-function authenticate(req) {
-  if (!C.AUTH_USER) return { role: C.RO ? 'ro' : 'admin', user: '-' };
-  const c = parseBasic(req.headers.authorization);
-  if (!c) return null;
-  // Comparaisons toujours exécutées (temps constant, pas de court-circuit révélateur)
-  const adminOk = eq(c.user, C.AUTH_USER) & eq(c.pass, C.AUTH_PASS);
-  if (adminOk) return { role: C.RO ? 'ro' : 'admin', user: c.user };
-  if (C.READONLY_USER && C.READONLY_PASS && (eq(c.user, C.READONLY_USER) & eq(c.pass, C.READONLY_PASS))) return { role: 'ro', user: c.user };
+/** Vérifie un couple identifiant / mot de passe (temps constant, toutes les comparaisons sont exécutées). */
+function checkCredentials(user, pass) {
+  const adminOk = eq(user, C.AUTH_USER) & eq(pass, C.AUTH_PASS);
+  if (adminOk) return { role: C.RO ? 'ro' : 'admin', user };
+  if (C.READONLY_USER && C.READONLY_PASS && (eq(user, C.READONLY_USER) & eq(pass, C.READONLY_PASS))) return { role: 'ro', user };
   return null;
 }
+/**
+ * Authentification d'une requête :
+ *  1. cookie de session (page de connexion) ;
+ *  2. sinon en-tête « Authorization: Basic » (scripts, curl) — accepté mais jamais demandé
+ *     (pas de WWW-Authenticate, donc plus de fenêtre de connexion du navigateur).
+ * Renvoie { role, user, via } ou null ; « basicFailed » indique un en-tête Basic présent mais refusé.
+ */
+function authenticate(req) {
+  if (!C.AUTH_USER) return { role: C.RO ? 'ro' : 'admin', user: '-', via: 'none' };
+  const s = sessions.get(req);
+  if (s) return { role: s.role, user: s.user, via: 'session' };
+  if (req.headers.authorization) {
+    const c = parseBasic(req.headers.authorization);
+    const who = c && checkCredentials(c.user, c.pass);
+    if (who) return { ...who, via: 'basic' };
+    req.basicFailed = true;
+  }
+  return null;
+}
+const isSecure = req => !!req.socket.encrypted || (C.TRUST_PROXY && req.headers['x-forwarded-proto'] === 'https');
+/** Chemin de redirection après connexion : uniquement un chemin local (pas de redirection ouverte). */
+const safeNext = v => (typeof v === 'string' && /^\/(?!\/)[\w\-./?=&%]*$/.test(v) && !v.startsWith('/login') ? v : '/');
+const PUBLIC_STATIC = new Set(['/login', '/login.html', '/login.js', '/app.css']);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 /* ---------- IP client ----------
  * Par défaut : adresse TCP. Avec TRUST_PROXY=true (UI derrière un reverse proxy), dernière entrée de
@@ -157,6 +180,7 @@ async function health(ro) {
 // Chaque route : [méthode, chemin ou RegExp, handler(ctx) => objet JSON, write?]
 const routes = [
   ['GET', '/api/health', c => health(c.ro)],
+  ['GET', '/api/me', c => ({ user: c.who.user, role: c.who.role, via: c.who.via, auth: !!C.AUTH_USER })],
   ['GET', '/api/data', c => lapi.getData(Math.min(Math.max(+c.q.get('hours') || 48, 1), 720), c.q.get('ext') === '1')],
   ['GET', '/api/config', async c => ({ map: { server: await geo.serverLocation(c.q.has('refresh')) } })],
   ['POST', '/api/ban', async c => { const r = await lapi.ban(await c.body(), c.ip); c.audit(r); return { ok: 1, ...r }; }, true],
@@ -200,15 +224,55 @@ const server = http.createServer(async (req, res) => {
     if (!hostAllowed(req)) { res.writeHead(421, { ...SEC_HEADERS, 'Content-Type': 'text/plain' }); return res.end('Misdirected request'); }
     if (C.AUTH_USER && !C.AUTH_PASS) return send(res, 503, { error: 'AUTH_PASS manquant' });
     if (tooMany(ip)) { res.writeHead(429, { ...SEC_HEADERS, 'Retry-After': '600' }); return res.end(); }
+    const u = new URL(req.url, 'http://x');
+    if (isSecure(req) && C.TRUST_PROXY) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
+
+    /* ----- Connexion / déconnexion (accessibles sans session) ----- */
+    if (u.pathname === '/api/login') {
+      if (req.method !== 'POST') return send(res, 405, { error: 'Méthode non autorisée' });
+      if (req.headers['x-requested-with'] !== 'crowdsec-ui') return send(res, 403, { error: 'En-tête X-Requested-With manquant (CSRF)' });
+      if (!C.AUTH_USER) return send(res, 200, { ok: 1, role: C.RO ? 'ro' : 'admin', user: '-' });
+      const b = await readBody(req, 4096);
+      const user = String(b.user ?? '').slice(0, 256), pass = String(b.pass ?? '').slice(0, 1024);
+      const who = user && pass ? checkCredentials(user, pass) : null;
+      if (!who) {
+        failed(ip);
+        await sleep(400 + Math.random() * 300);           // ralentit le brute force, masque le temps de réponse
+        return send(res, 401, { error: 'Identifiant ou mot de passe incorrect' });
+      }
+      fails.delete(ip);
+      const { token, maxAge } = sessions.create(who.user, who.role, !!b.remember);
+      res.setHeader('Set-Cookie', sessions.cookie(token, maxAge, isSecure(req)));
+      audit('LOGIN', { user: who.user, from: ip, role: who.role, remember: !!b.remember });
+      return send(res, 200, { ok: 1, role: who.role, user: who.user });
+    }
+    if (u.pathname === '/api/logout') {
+      if (req.method !== 'POST') return send(res, 405, { error: 'Méthode non autorisée' });
+      if (req.headers['x-requested-with'] !== 'crowdsec-ui') return send(res, 403, { error: 'En-tête X-Requested-With manquant (CSRF)' });
+      const s = sessions.get(req);
+      sessions.destroy(req);
+      res.setHeader('Set-Cookie', sessions.clearCookie(isSecure(req)));
+      if (s) audit('LOGOUT', { user: s.user, from: ip });
+      return send(res, 200, { ok: 1 });
+    }
+
     const who = authenticate(req);
     if (!who) {
-      if (req.headers.authorization) failed(ip);
-      res.writeHead(401, { ...SEC_HEADERS, 'Cache-Control': 'no-store', 'WWW-Authenticate': 'Basic realm="crowdsec-ui", charset="UTF-8"' });
+      if (req.basicFailed) failed(ip);
+      if (u.pathname.startsWith('/api/')) {
+        res.writeHead(401, { ...SEC_HEADERS, 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
+        return res.end(JSON.stringify({ error: 'Non authentifié', login: '/login' }));
+      }
+      if (!PUBLIC_STATIC.has(u.pathname)) {
+        const next = u.pathname === '/' ? '' : '?next=' + encodeURIComponent(u.pathname + u.search);
+        res.writeHead(302, { ...SEC_HEADERS, Location: '/login' + next, 'Cache-Control': 'no-store' });
+        return res.end();
+      }
+    } else if (u.pathname === '/login' || u.pathname === '/login.html') {
+      res.writeHead(302, { ...SEC_HEADERS, Location: safeNext(u.searchParams.get('next')), 'Cache-Control': 'no-store' });
       return res.end();
     }
-    const ro = who.role === 'ro';
-    if (C.TRUST_PROXY && req.headers['x-forwarded-proto'] === 'https') res.setHeader('Strict-Transport-Security', 'max-age=31536000');
-    const u = new URL(req.url, 'http://x');
+    const ro = who?.role === 'ro';
 
     if (u.pathname.startsWith('/api/')) {
       const r = match(req.method, u.pathname);
@@ -221,7 +285,7 @@ const server = http.createServer(async (req, res) => {
       }
       let parsed;
       const ctx = {
-        q: u.searchParams, m: r.m, ro, ip,
+        q: u.searchParams, m: r.m, ro, ip, who,
         body: async () => (parsed ??= await readBody(req)),
         audit: (d = {}) => audit(req.method + ' ' + u.pathname, { user: who.user, from: ip, ...d }),
       };
@@ -229,7 +293,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, { error: 'Méthode non autorisée' });
-    const f = STATIC.get(u.pathname) || STATIC.get('/index.html');
+    const f = (u.pathname === '/login' ? STATIC.get('/login.html') : STATIC.get(u.pathname)) || STATIC.get('/index.html');
     if (!f) return send(res, 500, { error: 'index.html introuvable' });
     const gz = f.gz && /\bgzip\b/.test(req.headers['accept-encoding'] || '');
     if (req.headers['if-none-match'] === f.etag) { res.writeHead(304, { ...SEC_HEADERS, ETag: f.etag }); return res.end(); }

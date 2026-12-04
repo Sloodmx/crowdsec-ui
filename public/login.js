@@ -1,0 +1,82 @@
+/* CrowdSec UI - sign-in page (no inline script: compatible with the strict CSP). */
+'use strict';
+(() => {
+  const $ = s => document.querySelector(s);
+  const ls = { get: (k, d) => { try { return localStorage.getItem(k) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch {} } };
+
+  /* ---------- Theme (same preference as the app) ---------- */
+  const th = ls.get('th', 'dark');
+  document.documentElement.dataset.th = th === 'system' ? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : th;
+
+  /* ---------- Language (English by default, like the app) ---------- */
+  const STR = {
+    en: {
+      title: 'Sign in', sub: 'Enter your credentials to access the dashboard.', user: 'Username', pass: 'Password',
+      remember: 'Remember me for 30 days', submit: 'Sign in', caps: 'Caps Lock is on.', show: 'Show password', hide: 'Hide password',
+      required: 'Enter your username and password.', invalid: 'Incorrect username or password.', locked: 'Too many failed attempts. Try again in 10 minutes.',
+      network: 'Server unreachable. Check your connection.', busy: 'Signing in…', doc: 'Sign in · CrowdSec UI',
+    },
+    fr: {
+      title: 'Connexion', sub: 'Entre tes identifiants pour accéder au tableau de bord.', user: 'Identifiant', pass: 'Mot de passe',
+      remember: 'Se souvenir de moi pendant 30 jours', submit: 'Se connecter', caps: 'Verrouillage des majuscules activé.', show: 'Afficher le mot de passe', hide: 'Masquer le mot de passe',
+      required: 'Saisis ton identifiant et ton mot de passe.', invalid: 'Identifiant ou mot de passe incorrect.', locked: 'Trop de tentatives. Réessaie dans 10 minutes.',
+      network: 'Serveur injoignable. Vérifie ta connexion.', busy: 'Connexion…', doc: 'Connexion · CrowdSec UI',
+    },
+  };
+  let lang = ls.get('lang', 'en') === 'fr' ? 'fr' : 'en';
+  const t = k => STR[lang][k];
+  function applyLang() {
+    document.documentElement.lang = lang;
+    document.title = t('doc');
+    document.querySelectorAll('[data-i]').forEach(el => { el.textContent = t(el.dataset.i); });
+    const tg = $('#pwToggle'); tg.setAttribute('aria-label', t(tg.getAttribute('aria-pressed') === 'true' ? 'hide' : 'show'));
+    $('#loginLang').value = lang;
+  }
+  $('#loginLang').onchange = e => { lang = e.target.value === 'fr' ? 'fr' : 'en'; ls.set('lang', lang); applyLang(); };
+  applyLang();
+
+  /* ---------- Form ---------- */
+  const err = $('#loginErr'), btn = $('#loginBtn');
+  const showErr = m => { err.textContent = m; err.hidden = !m; };
+  $('#remember').checked = ls.get('remember', '0') === '1';
+
+  $('#pwToggle').onclick = () => {
+    const p = $('#pass'), on = p.type === 'password';
+    p.type = on ? 'text' : 'password';
+    $('#pwToggle').setAttribute('aria-pressed', String(on));
+    $('#pwToggle').setAttribute('aria-label', t(on ? 'hide' : 'show'));
+    p.focus();
+  };
+  $('#pass').addEventListener('keyup', e => { $('#capsHint').hidden = !(e.getModifierState && e.getModifierState('CapsLock')); });
+
+  /** Local redirect only (no open redirect). */
+  const next = (() => {
+    const n = new URLSearchParams(location.search).get('next') || '/';
+    return /^\/(?!\/)/.test(n) && !n.startsWith('/login') ? n : '/';
+  })();
+
+  $('#loginForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    const user = $('#user').value.trim(), pass = $('#pass').value;
+    if (!user || !pass) { showErr(t('required')); (user ? $('#pass') : $('#user')).focus(); return; }
+    showErr('');
+    btn.disabled = true; btn.setAttribute('aria-busy', 'true');
+    const label = btn.querySelector('span'); label.textContent = t('busy');
+    ls.set('remember', $('#remember').checked ? '1' : '0');
+    try {
+      const r = await fetch('/api/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'crowdsec-ui' },
+        body: JSON.stringify({ user, pass, remember: $('#remember').checked }),
+        credentials: 'same-origin',
+      });
+      if (r.ok) { location.replace(next); return; }
+      showErr(r.status === 429 ? t('locked') : t('invalid'));
+      $('#pass').value = ''; $('#pass').focus();
+    } catch {
+      showErr(t('network'));
+    } finally {
+      btn.disabled = false; btn.removeAttribute('aria-busy'); label.textContent = t('submit');
+    }
+  });
+})();

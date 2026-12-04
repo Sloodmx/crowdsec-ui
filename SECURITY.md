@@ -10,7 +10,7 @@ CrowdSec Web UI is an **administration tool**. Anyone with the admin account can
 
 | Asset | Protected by |
 |---|---|
-| Ban / unban / allowlist actions | HTTP Basic auth, CSRF header, read-only role, audit log |
+| Ban / unban / allowlist actions | Login sessions (or HTTP Basic for scripts), CSRF header, read-only role, audit log |
 | LAPI machine credentials, bouncer key | Environment variables only, never sent to the browser |
 | Notification tokens and custom headers | Masked in every API response, log and error message; `notif.json` written with mode `0600` |
 | Host (via the Docker socket) | Same host as the LAPI only; `cscli` is executed with an argument array, never through a shell |
@@ -34,6 +34,17 @@ The whole code base (`server.js`, `src/`, `public/`, `Dockerfile`, `docker-compo
 | 11 | Low | **Privacy**: unknown IPs were always sent to `ipwho.is` for country / AS lookup. | New `GEOIP_LOOKUP=false` option disables it. |
 | 12 | Info | Missing defense-in-depth headers and a hardened container profile. | Added `Cross-Origin-Opener-Policy`, `Cross-Origin-Resource-Policy`, a stricter `Permissions-Policy`, HSTS when TLS is terminated by a trusted proxy, and `Cache-Control: no-store` on `401`. `docker-compose.yml` now uses a read-only root filesystem, `no-new-privileges` and `cap_drop: ALL`. IDs coming from the LAPI are now escaped in every HTML template. |
 
+## Login page (v2.3.0)
+
+v2.3.0 replaces the browser's HTTP Basic pop-up with a real sign-in page:
+
+- Each session gets a random 256-bit token, sent in a cookie with `HttpOnly`, `SameSite=Strict` and `Path=/`, plus `Secure` over HTTPS. The server keeps only its SHA-256 hash, in memory, so restarting the container signs everyone out.
+- A session ends after 12 h of inactivity or 24 h. With *Remember me* it lasts up to 30 days. At most 1,000 sessions exist at once; beyond that, the oldest is evicted.
+- `POST /api/login` requires the `X-Requested-With` header (no login CSRF). Failed attempts count toward the IP lockout and are slowed down by a random 400–700 ms delay. Responses never say whether the username or the password was wrong.
+- The `next` parameter after login only accepts local paths (no open redirect).
+- `LOGIN`, `LOGOUT`, `AUTH FAIL` and `AUTH LOCKOUT` events are written to the audit log.
+- HTTP Basic remains accepted for scripts, but the server never sends `WWW-Authenticate`, so the browser pop-up no longer appears.
+
 ### Already in place before this audit
 
 - Strict HTTP Basic parsing, constant-time credential comparison (SHA-256 + `timingSafeEqual`), and a lockout after 20 failures in 10 minutes.
@@ -48,7 +59,7 @@ The whole code base (`server.js`, `src/`, `public/`, `Dockerfile`, `docker-compo
 ### Accepted risks
 
 - **The Docker socket gives root-equivalent access to the host.** It is required to edit allowlists with `cscli`. If you do not need allowlist editing, remove the socket mount: the UI keeps working, and allowlists become read-only.
-- **HTTP Basic sends credentials with every request**, encoded but not encrypted. Use HTTPS (a reverse proxy) or a VPN when you are not on a trusted LAN.
+- **Without HTTPS, the password (at sign-in) and the session cookie travel in clear text.** Use HTTPS (a reverse proxy) or a VPN when you are not on a trusted LAN.
 - **`style-src 'unsafe-inline'`** remains because the UI uses inline styles. Every dynamic value is HTML-escaped, so this does not allow script execution.
 - **The last displayed data is cached in the browser's `localStorage`** so pages appear instantly. Avoid using the UI from a shared computer.
 - **Admins can still point notification channels or feeds at internal hosts.** This is a feature, for example a webhook on your LAN; only cloud metadata endpoints are blocked.

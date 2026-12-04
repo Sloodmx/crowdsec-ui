@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<meta name="robots" content="noindex,nofollow">
+<title>Sign in · CrowdSec UI</title>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body class="login-body">
+<main class="login-wrap">
+  <form id="loginForm" class="login-card" novalidate autocomplete="on">
+    <div class="login-brand">
+      <div class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-8 9-4.5-1.5-8-4-8-9V6l8-3 8 3z"/><path d="m9 12 2 2 4-4"/></svg></div>
+      <div class="brand-name">CrowdSec<span>Web UI</span></div>
+    </div>
+    <h1 class="login-title" data-i="title">Sign in</h1>
+    <p class="login-sub" data-i="sub">Enter your credentials to access the dashboard.</p>
+
+    <div id="loginErr" class="login-err" role="alert" hidden></div>
+
+    <div class="field">
+      <label for="user" data-i="user">Username</label>
+      <input id="user" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required autofocus>
+    </div>
+    <div class="field">
+      <label for="pass" data-i="pass">Password</label>
+      <div class="pw-wrap">
+        <input id="pass" name="password" type="password" autocomplete="current-password" required>
+        <button type="button" id="pwToggle" class="icon-btn" aria-label="Show password" data-i-aria="show" aria-pressed="false">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>
+        </button>
+      </div>
+      <p id="capsHint" class="login-hint" hidden data-i="caps">Caps Lock is on.</p>
+    </div>
+    <label class="check"><input type="checkbox" id="remember"> <span data-i="remember">Remember me for 30 days</span></label>
+
+    <button type="submit" id="loginBtn" class="on login-btn"><span data-i="submit">Sign in</span></button>
+
+    <div class="login-foot">
+      <select id="loginLang" aria-label="Language"><option value="en">English</option><option value="fr">Français</option></select>
+    </div>
+  </form>
+</main>
+<script src="/login.js"></script>
+</body>
+</html>
