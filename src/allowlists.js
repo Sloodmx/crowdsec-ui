@@ -4,7 +4,7 @@ const dns = require('dns').promises;
 const C = require('./config');
 const store = require('./store');
 const docker = require('./docker');
-const { lapi, clearCache } = require('./lapi');
+const { lapi, lapiDelete, clearCache } = require('./lapi');
 const { bad, isIpOrCidr, NAME, DOM, validDuration, cliText, withLock, singleFlight, isTooBroad } = require('./util');
 
 const DDNS_FILE = 'ddns.json';
@@ -34,7 +34,7 @@ async function syncDdns(e) {
   if (add.length) {
     await ensureList(e.list);
     await docker.cscli(['allowlists', 'add', e.list, ...add, '-d', 'ddns:' + e.domain]);
-    for (const i of add) await lapi('/v1/decisions?ip=' + encodeURIComponent(i), 'DELETE').catch(() => {});
+    for (const i of add) await lapiDelete('/v1/decisions?' + (i.includes('/') ? 'range=' : 'ip=') + encodeURIComponent(i), ['decisions', 'delete', i.includes('/') ? '--range' : '--ip', i]).catch(() => {});
   }
   if (rm.length && !partial) await docker.cscli(['allowlists', 'remove', e.list, ...rm]);
   e.ips = partial ? [...new Set([...old, ...ips])] : ips;
@@ -84,7 +84,7 @@ function add({ list, value, description, expiration }) {
       if (desc) a.push('-d', desc);
       if (expiration) a.push('-e', expiration);
       await docker.cscli(a);
-      await lapi('/v1/decisions?' + (value.includes('/') ? 'range=' : 'ip=') + encodeURIComponent(value), 'DELETE').catch(() => {});
+      await lapiDelete('/v1/decisions?' + (value.includes('/') ? 'range=' : 'ip=') + encodeURIComponent(value), ['decisions', 'delete', value.includes('/') ? '--range' : '--ip', value]).catch(() => {});
       clearCache();
     } else {
       value = value.toLowerCase();

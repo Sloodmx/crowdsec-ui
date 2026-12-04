@@ -367,6 +367,22 @@ The LAPI was reached, but it rejected the credentials. Check, in order:
 ### Allowlist actions or Security Engine pages fail / "Docker socket not found"
 Mount `/var/run/docker.sock`, make sure `CROWDSEC_CONTAINER` matches the actual container name, and run the UI on the same host as the LAPI.
 
+### Unban or delete fails with `LAPI 403: access forbidden from this IP`
+CrowdSec only lets a machine delete decisions and alerts from `127.0.0.1` or an address listed in `api.server.trusted_ips`. The UI runs in its own container, so the LAPI sees it with the Docker gateway IP (for example `172.20.0.1`).
+
+Since v3.4.2 the UI handles this on its own: when the LAPI answers 403 to a deletion, the same action runs with `cscli` inside the CrowdSec container (through the Docker socket), where it is allowed. Nothing to configure if `/var/run/docker.sock` is mounted.
+
+Without the Docker socket, add the UI's Docker network to `/etc/crowdsec/config.yaml` and restart CrowdSec:
+
+```yaml
+api:
+  server:
+    trusted_ips:
+      - 127.0.0.1
+      - ::1
+      - 172.16.0.0/12   # Docker networks; use the narrowest range that contains the UI container
+```
+
 ### "Restart CrowdSec" takes a few seconds
 Since v3.1.0 the button restarts the CrowdSec container through the Docker API instead of sending `SIGHUP`. Earlier versions could stop the container when CrowdSec was not its main process (the image's entrypoint script received the signal). The restart takes about 10 to 30 seconds; decisions and alerts are kept, and the UI reports the LAPI as unavailable until it is back. If the container is stopped, the Security Engines page offers *Start CrowdSec*.
 
