@@ -42,6 +42,7 @@ body.ro .eg-ro-only{display:inline-flex!important}
 .eg-pill.pending,.eg-pill.sim{background:var(--violet-soft);color:var(--violet-tx)}
 .eg-pill.upd{background:var(--info-soft);color:var(--info-tx)}
 .eg-pill.local{background:var(--accent-soft);color:var(--accent-tx)}
+.eg-pill.client{background:var(--info-soft);color:var(--info-tx)}
 .eg-pill.off,.eg-pill.unknown{background:var(--surface-2);color:var(--mu);border-color:var(--border)}
 .eg-pill.online>i{box-shadow:0 0 0 0 currentColor;animation:eg-ping 2s ease-out infinite}
 @keyframes eg-ping{0%{box-shadow:0 0 0 0 var(--success-soft)}70%{box-shadow:0 0 0 6px transparent}100%{box-shadow:0 0 0 0 transparent}}
@@ -61,6 +62,7 @@ body.ro .eg-ro-only{display:inline-flex!important}
 .eg-node.stale::before{background:var(--warning)}
 .eg-node.offline::before{background:var(--danger)}
 .eg-node.pending::before{background:var(--violet)}
+.eg-node.client::before{background:var(--info)}
 .eg-node-head{display:flex;align-items:center;gap:10px;min-width:0}
 .eg-node-ico{width:36px;height:36px;border-radius:9px;display:grid;place-items:center;flex:none;background:var(--accent-soft);color:var(--accent-tx)}
 .eg-node-ico svg{width:18px;height:18px}
@@ -108,7 +110,10 @@ time{font-variant-numeric:tabular-nums}
 
 /* Sortie cscli */
 .eg-out summary{cursor:pointer;font-size:13px;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
-.eg-pre code{padding:0;border:0;background:none;font:inherit;color:inherit}
+.eg-pre code{display:block;padding:0;border:0;background:none;font:inherit;color:inherit}
+.eg-pre.eg-cred{white-space:pre-wrap;word-break:break-all}
+.eg-pre code:focus-visible{outline:none}
+.eg-pre:focus-within{border-color:var(--accent-hi)}
 .eg-pre{margin:10px 0 0;padding:12px 14px;max-height:360px;overflow:auto;border-radius:var(--r);background:var(--field);border:1px solid var(--border);font:12px/1.55 var(--mono);color:var(--tx);white-space:pre;tab-size:2}
 
 /* ---------- Tiroir (détail d'un élément / fiche de scénario) ---------- */

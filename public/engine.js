@@ -40,6 +40,10 @@ Object.assign(I18N.EN, {
   'Ajouter un bouncer': 'Add bouncer', 'Nom du bouncer': 'Bouncer name', 'Nom invalide (lettres, chiffres, . _ @ -, 128 max)': 'Invalid name (letters, digits, . _ @ -, 128 max)',
   'Clé API du bouncer': 'Bouncer API key', 'Copier la clé': 'Copy key', 'J\'ai copié la clé': 'I have copied the key',
   'Cette clé ne sera plus jamais affichée. Copie-la maintenant et colle-la dans la configuration du bouncer (paramètre api_key).': 'This key will never be shown again. Copy it now and paste it into the bouncer configuration (api_key setting).',
+  'Ajouter une machine': 'Add machine', 'Nom de la machine': 'Machine name', 'Machine ajoutée': 'Machine added', 'Identifiants de la machine': 'Machine credentials',
+  'Ce mot de passe ne sera plus jamais affiché. Colle ce contenu dans local_api_credentials.yaml sur la machine (en remplaçant l\'adresse du LAPI), puis redémarre CrowdSec sur cette machine.': 'This password will never be shown again. Paste this into local_api_credentials.yaml on the machine (replacing the LAPI address), then restart CrowdSec on that machine.',
+  'IP_DU_LAPI': 'LAPI_HOST', 'Copier': 'Copy', 'J\'ai copié les identifiants': 'I have copied the credentials',
+  'client API': 'API client', 'client(s) API': 'API client(s)', 'cette interface': 'this UI', 'Machine utilisée par cette interface pour lire le LAPI': 'Machine used by this UI to read the LAPI',
   'Aucune machine': 'No machines', 'Aucun bouncer': 'No bouncers', 'version plus ancienne que les autres': 'older version than the others', 'à mettre à jour': 'outdated',
   'Machine': 'Machine', 'Bouncer': 'Bouncer', 'Type': 'Type', 'Actions': 'Actions',
   // Hub
@@ -200,7 +204,7 @@ async function write(url, body, { btn, ok } = {}) {
 /* =====================================================================
    PASTILLES DE STATUT
    ===================================================================== */
-const ST_LBL = { online: 'en ligne', stale: 'inactif', offline: 'hors ligne', pending: 'en attente' };
+const ST_LBL = { online: 'en ligne', stale: 'inactif', offline: 'hors ligne', pending: 'en attente', client: 'client API' };
 const stPill = s => `<span class="eg-pill ${esc(ST_LBL[s] ? s : 'unknown')}"><i></i>${t(ST_LBL[s] || 'inconnu')}</span>`;
 const HUB_ST = { enabled: ['ok', 'Installé'], 'update-available': ['upd', 'Mise à jour dispo.'], tainted: ['taint', 'Modifié (tainted)'], local: ['local', 'Local'], disabled: ['off', 'Non installé'] };
 const hubPill = s => { const [c, l] = HUB_ST[s] || ['off', s || 'inconnu']; return `<span class="eg-pill ${c}"><i></i>${t(l)}</span>`; };
@@ -255,7 +259,7 @@ function renderEng(L) {
   const { m, b, h, s } = L.data, el = root('eng');
   if (m.e || b.e || h.e || s.e) L.at = 0;                     // retente au prochain affichage
   if (m.e && b.e && m.e.status === 503) { el.innerHTML = errCard(m.e, t('Impossible de joindre cscli'), 'eng'); return; }
-  const M = m.v?.machines || [], B = b.v?.bouncers || [];
+  const M = m.v?.machines || [], B = b.v?.bouncers || [], MA = M.filter(x => x.status !== 'client');
   const on = a => a.filter(x => x.status === 'online').length;
   const items = h.v?.items || [];
   const upd = items.filter(i => i.status === 'update-available').length, taint = items.filter(i => i.status === 'tainted').length;
@@ -266,34 +270,40 @@ function renderEng(L) {
   const kpi = (label, val, foot, ic, cls, go) => `<div class="c kpi eg-kpi${go ? ' eg-link' : ''}"${go ? ` data-eg="go" data-v="${go}" role="button" tabindex="0"` : ''}>
     <div class="kpi-icon ${cls}">${ic}</div><div><div class="kpi-label">${t(label)}</div><div class="kpi-value${/^[\d\s,.\u202f\u00a0–<]/.test(String(val)) ? '' : ' eg-kv-txt'}">${val}</div>${foot ? `<div class="eg-kpi-foot">${foot}</div>` : ''}</div></div>`;
   el.innerHTML = `<div class="grid k eg-kpis">
-      ${kpi('Machines en ligne', m.e ? '–' : `${fmt(on(M))}<small>/${fmt(M.length)}</small>`, pending ? `<span class="tx-warn">${fmt(pending)} ${t('en attente de validation')}</span>` : '', IC.cpu, on(M) === M.length && M.length ? 'green' : 'amber')}
+      ${kpi('Machines en ligne', m.e ? '–' : `${fmt(on(MA))}<small>/${fmt(MA.length)}</small>`, pending ? `<span class="tx-warn">${fmt(pending)} ${t('en attente de validation')}</span>` : M.length > MA.length ? `${fmt(M.length - MA.length)} ${t('client(s) API')}` : '', IC.cpu, on(MA) === MA.length && MA.length ? 'green' : 'amber')}
       ${kpi('Bouncers actifs', b.e ? '–' : `${fmt(on(B))}<small>/${fmt(B.length)}</small>`, '', IC.bouncer, on(B) === B.length && B.length ? 'green' : 'amber')}
       ${kpi('Mises à jour disponibles', h.e ? '–' : fmt(upd), h.e ? '' : `${fmt(items.filter(i => i.installed).length)} ${t('éléments installés')}${taint ? ` · ${fmt(taint)} ${t('modifiés localement')}` : ''}`, IC.upd, upd ? 'amber' : 'green', h.e ? '' : 'hub:upd')}
       ${kpi('Mode simulation', simTxt, simFoot, IC.flask, S?.global || S?.scenarios?.length ? 'purple' : 'blue', 'sim')}
     </div>
-    <div class="c" aria-labelledby="egMh"><div class="card-head"><h3 id="egMh">${IC.cpu} ${t('Log processors (machines)')} <span class="eg-count">${m.e ? '' : fmt(M.length)}</span></h3></div>
+    <div class="c" aria-labelledby="egMh"><div class="card-head"><h3 id="egMh">${IC.cpu} ${t('Log processors (machines)')} <span class="eg-count">${m.e ? '' : fmt(M.length)}</span></h3>
+      <button class="on xs w ml-auto" data-eg="addm">${IC.plus} ${t('Ajouter une machine')}</button></div>
       <p class="eg-lead">${t('Les log processors lisent les logs, appliquent parsers et scénarios, puis envoient les alertes au LAPI.')}</p>
-      ${m.e ? errCard(m.e, null, 'eng') : nodes(M, 'machine')}</div>
+      ${m.e ? errCard(m.e, null, 'eng') : nodes(M, 'machine', m.v?.engineVersion)}</div>
     <div class="c" aria-labelledby="egBh"><div class="card-head"><h3 id="egBh">${IC.bouncer} ${t('Composants de remédiation (bouncers)')} <span class="eg-count">${b.e ? '' : fmt(B.length)}</span></h3>
       <button class="on xs w ml-auto" data-eg="addb">${IC.plus} ${t('Ajouter un bouncer')}</button></div>
       <p class="eg-lead">${t('Les bouncers interrogent le LAPI et appliquent les décisions (pare-feu, reverse proxy…).')}</p>
       ${b.e ? errCard(b.e, null, 'eng') : nodes(B, 'bouncer')}</div>`;
   paintReload();
 }
-/** Version la plus récente par famille (machines : toutes ; bouncers : par type). */
-function newest(arr, key) { const mx = {}; for (const x of arr) { const k = key(x); if (x.version && (!mx[k] || vcmp(x.version, mx[k]) > 0)) mx[k] = x.version; } return mx; }
-function nodes(arr, kind) {
+/** Version de type CrowdSec (« v1.6.4 », « v1.8.2-3d369d64 ») : les clients API (curl, scripts…) ont d'autres formats. */
+const CS_VER = /^v\d+\.\d+\.\d+/i;
+/** Version la plus récente par famille (machines : agents CrowdSec + moteur local ; bouncers : par type). */
+function newest(arr, key, ok = () => true, seed = {}) { const mx = { ...seed }; for (const x of arr) { const k = key(x); if (x.version && ok(x) && (!mx[k] || vcmp(x.version, mx[k]) > 0)) mx[k] = x.version; } return mx; }
+function nodes(arr, kind, engineVersion) {
   if (!arr.length) return `<div class="empty">${t(kind === 'machine' ? 'Aucune machine' : 'Aucun bouncer')}</div>`;
-  const fam = kind === 'machine' ? () => 'm' : x => x.type || '?', mx = newest(arr, fam);
-  const ver = x => { const old = x.version && mx[fam(x)] && vcmp(x.version, mx[fam(x)]) < 0; return `<span class="mono">${esc(x.version || '-')}</span>${old ? ` <span class="eg-pill upd sm" title="${t('version plus ancienne que les autres')} (${esc(mx[fam(x)])})">${t('à mettre à jour')}</span>` : ''}`; };
-  const rank = { pending: 0, offline: 1, stale: 2, online: 3 };
+  const isM = kind === 'machine', okV = isM ? x => CS_VER.test(x.version || '') && x.status !== 'client' : () => true;
+  const fam = isM ? () => 'm' : x => x.type || '?';
+  const mx = newest(arr, fam, okV, isM && CS_VER.test(engineVersion || '') ? { m: engineVersion } : {});
+  const ver = x => { const old = x.version && okV(x) && mx[fam(x)] && vcmp(x.version, mx[fam(x)]) < 0; return `<span class="mono">${esc(x.version || '-')}</span>${old ? ` <span class="eg-pill upd sm" title="${t('version plus ancienne que les autres')} (${esc(mx[fam(x)])})">${t('à mettre à jour')}</span>` : ''}`; };
+  const rank = { pending: 0, offline: 1, stale: 2, online: 3, client: 4 };
   arr = [...arr].sort((a, b) => (rank[a.status] ?? 9) - (rank[b.status] ?? 9) || String(a.name).localeCompare(b.name));
-  const acts = x => `<span class="row-actions">${kind === 'machine' && x.status === 'pending' ? `<button class="xs on w" data-eg="mval" data-n="${esc(x.name)}" data-ip="${esc(x.ip || '')}" aria-label="${t('Approuver')} ${esc(x.name)}">${t('Approuver')}</button>` : ''}<button class="xs red w" data-eg="${kind === 'machine' ? 'mdel' : 'bdel'}" data-n="${esc(x.name)}" data-ip="${esc(x.ip || '')}" aria-label="${t('Supprimer')} ${esc(x.name)}">${t('Supprimer')}</button></span>`;
+  const acts = x => `<span class="row-actions">${kind === 'machine' && x.status === 'pending' ? `<button class="xs on w" data-eg="mval" data-n="${esc(x.name)}" data-ip="${esc(x.ip || '')}" aria-label="${t('Approuver')} ${esc(x.name)}">${t('Approuver')}</button>` : ''}${x.self ? '' : `<button class="xs red w" data-eg="${kind === 'machine' ? 'mdel' : 'bdel'}" data-n="${esc(x.name)}" data-ip="${esc(x.ip || '')}" aria-label="${t('Supprimer')} ${esc(x.name)}">${t('Supprimer')}</button>`}</span>`;
   const last1 = kind === 'machine' ? 'lastHeartbeat' : 'lastPull';
+  const selfTag = x => x.self ? ` <span class="eg-pill local sm" title="${t('Machine utilisée par cette interface pour lire le LAPI')}">${t('cette interface')}</span>` : '';
   if (arr.length <= 4) {
     return `<div class="eg-nodes">${arr.map(x => `<article class="eg-node ${esc(x.status || '')}" aria-label="${esc(x.name)}">
       <div class="eg-node-head"><span class="eg-node-ico">${kind === 'machine' ? IC.cpu : IC.bouncer}</span>
-        <div class="eg-node-id"><b title="${esc(x.name)}">${esc(x.name)}</b><span class="mono tx-muted">${esc(x.ip || '-')}</span></div>${stPill(x.status)}</div>
+        <div class="eg-node-id"><b title="${esc(x.name)}">${esc(x.name)}${selfTag(x)}</b><span class="mono tx-muted">${esc(x.ip || '-')}</span></div>${stPill(x.status)}</div>
       <dl class="eg-dl">
         <div><dt>${t('Version')}</dt><dd>${ver(x)}</dd></div>
         ${kind === 'machine' ? `<div><dt>${t('OS')}</dt><dd>${esc(x.os || '-')}</dd></div>` : `<div><dt>${t('Type')}</dt><dd>${esc(x.type || '-')}</dd></div>`}
@@ -306,7 +316,7 @@ function nodes(arr, kind) {
     : ['Bouncer', 'Version', 'Type', 'Statut', 'Dernier pull', 'Authentification', ''];
   const L = h => esc(t(h));
   return `<div class="tw eg-tw"><table class="eg-stack eg-nodet"><thead><tr>${hd.map(h => `<th>${h ? t(h) : `<span class="eg-sr">${t('Actions')}</span>`}</th>`).join('')}</tr></thead><tbody>${arr.map(x => `<tr>
-    <td class="eg-item"><b class="eg-trunc" title="${esc(x.name)}">${esc(x.name)}</b><div class="ip tx-muted">${esc(x.ip || '-')}</div></td><td data-l="${L('Version')}">${ver(x)}</td>
+    <td class="eg-item"><b class="eg-trunc" title="${esc(x.name)}">${esc(x.name)}</b>${selfTag(x)}<div class="ip tx-muted">${esc(x.ip || '-')}</div></td><td data-l="${L('Version')}">${ver(x)}</td>
     <td class="eg-wraptd" data-l="${L(kind === 'machine' ? 'OS' : 'Type')}">${esc((kind === 'machine' ? x.os : x.type) || '-')}</td><td class="eg-st">${stPill(x.status)}</td><td data-l="${L(kind === 'machine' ? 'Dernier heartbeat' : 'Dernier pull')}">${when(x[last1])}</td>
     <td data-l="${L(kind === 'machine' ? 'Dernier push' : 'Authentification')}">${kind === 'machine' ? when(x.lastPush) : esc(x.authType || '-')}</td><td class="n eg-acts">${acts(x)}</td></tr>`).join('')}</tbody></table></div>`;
 }
@@ -322,6 +332,23 @@ async function machineOp(op, name, ip, btn) {
 async function bouncerDel(name, ip, btn) {
   if (!await C.confirmDlg({ title: t('Supprimer ce bouncer ?'), body: esc(t('Le bouncer ne pourra plus récupérer les décisions : sa clé API est révoquée.')), target: [[t('Bouncer'), name], ['IP', ip]], ok: t('Supprimer'), danger: true })) return;
   if (await write('/api/engine/bouncers', { op: 'delete', name }, { btn, ok: `${t('Bouncer supprimé')} : ${name}` })) refreshViews([]);
+}
+async function machineAdd() {
+  const name = await C.promptDlg({ title: t('Ajouter une machine'), label: t('Nom de la machine'), value: '', maxLength: 128 });
+  if (name == null) return;
+  if (!NAME_RE.test(name)) { C.toast(t('Nom invalide (lettres, chiffres, . _ @ -, 128 max)'), 'err'); return; }
+  const r = await write('/api/engine/machines', { op: 'add', name });
+  if (!r) return;
+  refreshViews([]);
+  if (!r.password) { C.toast(`${t('Machine ajoutée')} : ${name}`); return; }
+  // Identifiants affichés une seule fois : ils ne sont conservés nulle part côté navigateur.
+  const yaml = `url: http://${t('IP_DU_LAPI')}:8080\nlogin: ${name}\npassword: ${r.password}\n`;
+  C.openModal(`<h3 id="mdTitle">${IC.key} ${t('Identifiants de la machine')}</h3>
+    <dl class="md-target"><div><dt>${t('Machine')}</dt><dd>${esc(name)}</dd></div></dl>
+    <div class="eg-keywarn" role="alert">${IC.warn}<span>${t('Ce mot de passe ne sera plus jamais affiché. Colle ce contenu dans local_api_credentials.yaml sur la machine (en remplaçant l\'adresse du LAPI), puis redémarre CrowdSec sur cette machine.')}</span></div>
+    <pre class="eg-pre eg-cred" id="egKeyBox"><code tabindex="0">${esc(yaml)}</code></pre>
+    <div class="md-actions"><button class="on" data-copy="${esc(yaml)}" aria-label="${t('Copier')}">${C.ICO.copy} ${t('Copier')}</button><button data-md="yes">${t('J\'ai copié les identifiants')}</button></div>`, { size: 'sm', onClose: () => $('#egKeyBox')?.remove() });
+  announce(`${t('Machine ajoutée')} : ${name}`);
 }
 async function bouncerAdd() {
   const name = await C.promptDlg({ title: t('Ajouter un bouncer'), label: t('Nom du bouncer'), value: '', maxLength: 128 });
@@ -720,6 +747,7 @@ function act(el, e) {
     case 'mdel': return machineOp('delete', n, el.dataset.ip, el);
     case 'bdel': return bouncerDel(n, el.dataset.ip, el);
     case 'addb': return bouncerAdd();
+    case 'addm': return machineAdd();
     case 'hubtab': HS.type = el.dataset.v; C.ls.set('hub:type', HS.type); C.pg('hub').page = 0; renderHub(LD.hub); $(`#egTab-${CSS.escape(HS.type)}`)?.focus(); return;
     case 'hubf': HS.f = el.dataset.v; C.ls.set('hub:f', HS.f); C.pg('hub').page = 0; $$('[data-eg="hubf"]').forEach(b => b.setAttribute('aria-pressed', String(b === el))); renderHubTable(); return;
     case 'hubop': e.stopPropagation(); return hubOp(el.dataset.op, el.dataset.ty, n, el);
