@@ -4,7 +4,7 @@ A lightweight, self-hosted web dashboard for [CrowdSec](https://www.crowdsec.net
 
 - **No build step, no dependencies.** The server is plain Node.js and the frontend is vanilla JavaScript.
 - **Single container.** It talks to your CrowdSec Local API (LAPI) as a machine, and to `cscli` through the Docker socket.
-- **Bilingual.** French and English, switchable live. Dark, light and system themes.
+- **Bilingual.** English by default, French available, switchable live from *Settings*. Dark, light and system themes.
 
 ---
 

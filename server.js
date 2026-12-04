@@ -33,7 +33,7 @@ try {
 } catch (e) { console.error('public/ introuvable :', e.message); }
 /* Version + anti-cache : index.html référence app.js?v=<empreinte>, donc tout nouveau déploiement
    force le navigateur à recharger les scripts et la feuille de style. */
-const VERSION = '2.1.4';
+const VERSION = '2.2.0';
 (() => {
   const idx = STATIC.get('/index.html');
   if (!idx) return;

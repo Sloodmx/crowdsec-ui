@@ -2,6 +2,7 @@
 'use strict';
 (() => {
 const { t, T } = I18N;
+const tr = m => I18N.tr(m);
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const RM = (() => { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return false; } })();
@@ -92,7 +93,7 @@ async function api(m, u, b) {
   const r = await fetch(u, { method: m, headers: h, body: b ? JSON.stringify(b) : undefined });
   const txt = await r.text();
   let j = {}; try { j = txt ? JSON.parse(txt) : {}; } catch {}
-  if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
+  if (!r.ok) throw new Error(tr(j.error || ('HTTP ' + r.status)));
   return j;
 }
 const showErr = e => { $('#msg').textContent = t('Erreur') + ' : ' + e.message; };
@@ -334,8 +335,8 @@ async function loadHealth() {
     const h = await api('GET', '/api/health');
     document.body.classList.toggle('ro', !!h.ro);
     if (h.version) { const v = $('#appVer'); if (v) v.textContent = 'v' + h.version; }
-    hset('#hLapi', h.lapi.ok === false ? 'err' : h.lapi.ok ? 'ok' : '', h.lapi.ok === false ? t('erreur') : h.lapi.fetchMs ? (h.lapi.fetchMs / 1000).toFixed(1) + ' s' : h.lapi.at ? ago(h.lapi.at) : '…', h.lapi.err || (h.lapi.fetchMs ? T('Durée du dernier chargement complet depuis le LAPI', 'Last full LAPI load time') : ''));
-    hset('#hDocker', h.docker.ok ? 'ok' : 'err', h.docker.ok ? 'OK' : h.docker.socket ? t('erreur') : t('absent'), h.docker.err || '');
+    hset('#hLapi', h.lapi.ok === false ? 'err' : h.lapi.ok ? 'ok' : '', h.lapi.ok === false ? t('erreur') : h.lapi.fetchMs ? (h.lapi.fetchMs / 1000).toFixed(1) + ' s' : h.lapi.at ? ago(h.lapi.at) : '…', tr(h.lapi.err) || (h.lapi.fetchMs ? T('Durée du dernier chargement complet depuis le LAPI', 'Last full LAPI load time') : ''));
+    hset('#hDocker', h.docker.ok ? 'ok' : 'err', h.docker.ok ? 'OK' : h.docker.socket ? t('erreur') : t('absent'), tr(h.docker.err) || '');
     hset('#hStats', h.stats.ok === false ? 'err' : h.stats.last ? 'ok' : '', h.stats.last ? ago(h.stats.last) : t('jamais'), h.stats.err || '');
     hset('#hDdns', h.ddns.errors ? 'warn' : h.ddns.last ? 'ok' : '', h.ddns.running ? '…' : h.ddns.errors ? h.ddns.errors + ' ' + t('erreur(s)') : h.ddns.last ? ago(h.ddns.last) : t('jamais'));
     hset('#hBl', h.blocklists.running ? 'warn' : h.blocklists.errors ? 'warn' : h.blocklists.last ? 'ok' : '', h.blocklists.running ? t('import…') : h.blocklists.last ? ago(h.blocklists.last) : t('jamais'));
@@ -867,7 +868,7 @@ LOADERS.al = { ttl: 30000, fetch: () => api('GET', '/api/allowlists'), skeleton(
   if (sv) $('#als').value = sv;
   $('#alc').innerHTML = (AL.docker ? '' : `<div class="alert-warn">${t('Socket Docker introuvable : lecture seule (voir docker-compose.yml).')}</div>`) + AL.lists.map(l => `<div class="c"><h3>${esc(l.name)} <span class="tx-muted" style="font-weight:400">${esc(l.description)}</span> <span class="badge ok">${l.items.length}</span></h3>
     <div class="tw"><table><tr><th>${t('Valeur')}</th><th>${t('Description')}</th><th>${t('Expire')}</th><th>${t('Ajouté')}</th><th></th></tr>${l.items.map(i => `<tr><td><code>${esc(i.value)}</code></td><td>${esc(i.description || '-')}</td><td>${i.expiration && !String(i.expiration).startsWith('0001') ? fd(i.expiration) : t('Jamais')}</td><td>${fd(i.created_at)}</td><td class="n"><button class="red xs w" data-alrm="${esc(l.name)}|${esc(i.value)}">${t('Retirer')}</button></td></tr>`).join('') || `<tr class="empty-row"><td colspan="5">${t('Aucune donnée')}</td></tr>`}</table></div></div>`).join('');
-  $('#ddt').innerHTML = `<tr><th>${t('Domaine')}</th><th>${t('Liste')}</th><th>${t('IPs actuelles')}</th><th>${t('Dernière vérif.')}</th><th>${t('État')}</th><th></th></tr>` + (AL.ddns.map(e => `<tr><td>${esc(e.domain)}</td><td>${esc(e.list)}</td><td class="ip">${esc((e.ips || []).join(', '))}</td><td>${fd(e.checked)}</td><td>${okBadge(e.error)}</td><td class="n"><button class="red xs w" data-ddel="${esc(e.list)}|${esc(e.domain)}">${t('Supprimer')}</button></td></tr>`).join('') || `<tr class="empty-row"><td colspan="6">${t('Aucune donnée')}</td></tr>`);
+  $('#ddt').innerHTML = `<tr><th>${t('Domaine')}</th><th>${t('Liste')}</th><th>${t('IPs actuelles')}</th><th>${t('Dernière vérif.')}</th><th>${t('État')}</th><th></th></tr>` + (AL.ddns.map(e => `<tr><td>${esc(e.domain)}</td><td>${esc(e.list)}</td><td class="ip">${esc((e.ips || []).join(', '))}</td><td>${fd(e.checked)}</td><td>${okBadge(tr(e.error))}</td><td class="n"><button class="red xs w" data-ddel="${esc(e.list)}|${esc(e.domain)}">${t('Supprimer')}</button></td></tr>`).join('') || `<tr class="empty-row"><td colspan="6">${t('Aucune donnée')}</td></tr>`);
 } };
 const alAct = async (fn, btn) => { if (btn) btn.disabled = true; try { await fn(); toast(t('Action effectuée')); ensure('al', true); } catch (e) { fail(e); } finally { if (btn) btn.disabled = false; } };
 $('#alb').onclick = e => alAct(async () => { await api('POST', '/api/allowlists/add', { list: $('#als').value, value: $('#alv').value.trim(), description: $('#ald').value, expiration: $('#ale').value.trim() }); $('#alv').value = ''; }, e.currentTarget);
@@ -1000,7 +1001,7 @@ const blo = async (b, okMsg) => { try { await api('POST', '/api/blocklists', b);
 function renderBL() {
   const BL = LOADERS.bl.data; if (!BL) return;
   const c = BL.cfg, l = BL.last, p = BL.progress;
-  const errs = l?.exErr ? ` · <span class="tx-danger">${esc(l.exErr)}</span>` : '';
+  const errs = l?.exErr ? ` · <span class="tx-danger">${esc(tr(l.exErr))}</span>` : '';
   $('#blc').innerHTML = `<div class="card-head"><h3><span>${ICO.block}</span>${t('Import de blocklists')}</h3><span class="tx-muted" style="font-size:12.5px">${BL.feeds.length} ${t('flux')} · ${t('dédoublonnage, allowlists respectées')}</span></div>
     <fieldset class="w" style="border:0;padding:0;margin:0"><div class="toolbar">
       <label class="check"><input type="checkbox" id="ble" ${c.enabled ? 'checked' : ''}> ${t('Import automatique')}</label>
@@ -1026,7 +1027,7 @@ function renderBLFeeds() {
   $('#blt').innerHTML = `<tr><th></th><th>${t('Flux')}</th><th>${t('Dernière exécution')}</th><th class="n">${t('Lues')}</th><th class="n">${t('Nouvelles')}</th><th class="n">${t('Ignorées')}</th><th class="n">${t('Envoyées')}</th><th>${t('État')}</th><th></th></tr>`
     + (F.map(f => { const L = f.last; return `<tr><td><input type="checkbox" class="w" data-blt="${f.id}" ${f.on ? 'checked' : ''} aria-label="${esc(f.name)}"></td><td><a href="${esc(f.url)}" target="_blank" rel="noopener noreferrer" class="link">${esc(f.name)}</a>${f.custom ? ' <span class="badge sim">custom</span>' : ''}</td>
       <td class="feed-meta">${L?.at ? fd(L.at) + (L.dur ? ` · ${(L.dur / 1000).toFixed(1)} s` : '') + (L.dry ? ' · sim.' : '') : '-'}</td><td class="n">${L ? fmt(L.n) : '-'}</td><td class="n">${L ? fmt(L.new) : '-'}</td><td class="n">${L?.skipped != null ? fmt(L.skipped) : '-'}</td><td class="n">${L?.pushed != null ? fmt(L.pushed) : '-'}</td>
-      <td>${L ? (L.err ? `<div class="err-detail">${esc(L.err)}</div>` : '<span class="badge ok">OK</span>') : '<span class="tx-muted">-</span>'}</td><td class="n">${f.custom ? `<button class="red xs w" data-bld="${f.id}|${esc(f.name)}" aria-label="${t('Supprimer')}">✕</button>` : ''}</td></tr>`; }).join('') || `<tr class="empty-row"><td colspan="9">${t('Aucun flux')}</td></tr>`);
+      <td>${L ? (L.err ? `<div class="err-detail">${esc(tr(L.err))}</div>` : '<span class="badge ok">OK</span>') : '<span class="tx-muted">-</span>'}</td><td class="n">${f.custom ? `<button class="red xs w" data-bld="${f.id}|${esc(f.name)}" aria-label="${t('Supprimer')}">✕</button>` : ''}</td></tr>`; }).join('') || `<tr class="empty-row"><td colspan="9">${t('Aucun flux')}</td></tr>`);
 }
 $('#blq').addEventListener('input', renderBLFeeds); $('#blqs').onchange = renderBLFeeds;
 document.addEventListener('change', e => { if (e.target.dataset?.blt) blo({ op: 'toggle', id: e.target.dataset.blt, on: e.target.checked }); });
