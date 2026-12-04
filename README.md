@@ -28,7 +28,7 @@ A lightweight, self-hosted web dashboard for [CrowdSec](https://www.crowdsec.net
 ## Features
 
 ### Interface
-- **Console-like layout:** sidebar grouped by area (Overview, Threats, Security Engine, Configuration), breadcrumb top bar with a global search (an IP opens its details, any other text searches alerts; press `/` to focus it), a user menu, and a page header with a description and actions on every page. Navy, violet and orange theme with AA contrast, in dark, light or system mode.
+- **Console-like layout:** sidebar grouped by area (Overview, Threats, Security Engine, Configuration), breadcrumb top bar with a global search (an IP opens its details, any other text searches alerts; press `/` to focus it), a user menu, and a page header with a description and actions on every page. Neutral graphite theme with a restrained indigo accent and AA contrast, in dark, light or system mode.
 - **Saved views everywhere:** on Alerts, Decisions, World map and Statistics, save the current filters and options under a name, apply, rename or delete them, and mark one as the default view of the page.
 - **Shareable links:** the current filters are kept in the URL (e.g. `#alr?q=country%3DUS&g=1`), so a copied link opens the same view, even after signing in.
 
