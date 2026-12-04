@@ -38,7 +38,7 @@ A lightweight, self-hosted web dashboard for [CrowdSec](https://www.crowdsec.net
 - **Attack map** (vector, no tiles, no API key), laid out like the CrowdSec Console attack map:
   - *Replay* mode draws an arc from each alert's source to your server at the moment it happened; *Volume* mode shows bubbles sized by the number of alerts per country. Countries are shaded red by attack volume;
   - overlay panels for top scenarios, malevolent IPs and top attack origins, plus alert / unique IP / scenario / country counters, all accumulated up to the timeline cursor;
-  - a **timeline**: *Live* mode shows new attacks as they arrive; press play to replay the selected period at 0.5x to 4x, or drag the cursor over the activity histogram. Period chips (1H to 7D), adjustable arc trail, fullscreen and copy-link buttons;
+  - a **timeline** with a smooth activity curve, date ticks and a hover readout: *Live* mode shows new attacks as they arrive; press play to replay the selected period at 0.5x to 4x, or drag the cursor anywhere on the curve. Period chips (1H to 7D), adjustable arc trail, fullscreen and copy-link buttons;
   - hover an arc for details (IP, country, AS, scenario, category, alert and decision counts, last seen), or click it to pin the details with *Inspect* and *Ban* actions;
   - a table of attacks for the selected time window under the map, filterable by clicking a country.
 - **Alerts:** a *Visualizer* panel with facets (source IP, source AS, country, scenario, target, service, machine, origin): one click includes a value, `−` excludes it. A query language is also available (`scenario:ssh AND country:CN OR as:ovh`, `target=example.com`, `status=404 AND uri:.env`, `date>=2026-12-01`), plus time-range chips, removable active-filter chips, group by IP, column sorting, pagination, and CSV / JSON export.
@@ -226,7 +226,7 @@ A decision is treated as an external blocklist when **any** of these is true:
 
 Community decisions from CAPI are always hidden.
 
-> **Performance note.** The LAPI returns every alert with *all* of its decisions, and there is no way to exclude imports in the query. Large imports therefore make each LAPI call slow, which matters most on a Raspberry Pi. The UI works around this with an always-warm server cache: data is refreshed in the background, and the page is served from memory. The sidebar shows how long the last full LAPI load took.
+> **Performance note.** The LAPI returns every alert with *all* of its decisions, and there is no way to exclude imports in the query. Large imports therefore make each LAPI call slow, which matters most on a Raspberry Pi. The UI works around this with an always-warm server cache. Alerts are loaded once for the last 30 days at startup; every period (1 h to 30 d) is a date filter on that copy, so switching periods is instant. New alerts are fetched incrementally every 20 s and the whole window is reloaded every 10 minutes. Active decisions are fetched separately in the background, and a ban, unban or deletion updates the cache immediately instead of forcing a full reload. The sidebar shows how long the last full LAPI load took.
 
 ---
 
