@@ -851,3 +851,5 @@ button.dec-pill.on:hover{filter:brightness(1.1)}
 .mt-more{margin-top:10px}
 .mt-grp .mt-more{margin:0 0 0 8px}
 .mt-nsrc{font-size:12px;font-weight:500}
+
+.cmap-pill .tl-wait{color:var(--mu);font-family:var(--font,inherit);font-style:italic}
