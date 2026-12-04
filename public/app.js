@@ -1413,7 +1413,10 @@ function flatArc(a, b) {
   const cy = Math.min(Math.max((a[1] + b[1]) / 2 + ny * lift, 4), MAP_H - 4);
   return `M${a[0].toFixed(1)},${a[1].toFixed(1)}Q${cx.toFixed(1)},${cy.toFixed(1)} ${b[0].toFixed(1)},${b[1].toFixed(1)}`;
 }
-const tlTrail = () => Math.max((TL.t1 - TL.t0) * (TL_TRAILS[TL.trail] || TL_TRAILS.m), 60000);
+/* Traînée : en Direct, durée réelle (un arc apparaît à l'arrivée de l'attaque puis s'efface après quelques minutes) ;
+   en relecture, fraction de la période (les arcs restent assez longtemps pour être vus à vitesse accélérée). */
+const TL_LIVE = { s: 5 * 6e4, m: 30 * 6e4, l: 2 * 36e5 };
+const tlTrail = () => TL.live ? TL_LIVE[TL.trail] || TL_LIVE.m : Math.max((TL.t1 - TL.t0) * (TL_TRAILS[TL.trail] || TL_TRAILS.m), 60000);
 function tlBuild(A, sp) {
   const ev = [], seen = new Set();
   for (const a of A) {
@@ -1513,7 +1516,7 @@ function tlDraw(fresh) {
   const fr = Math.min(1, Math.max(0, (TL.cur - TL.t0) / span));
   if (Math.abs(fr - TL.bin) > .0005) { TL.bin = fr; $('#mapTl').style.setProperty('--p', fr.toFixed(4)); $('#tlClipR')?.setAttribute('width', (fr * 1000).toFixed(1)); }
   const lbl = $('#tlTime');
-  if (lbl) { lbl.innerHTML = (TL.live ? `<b class="tl-now"><i></i>${t('En direct')}</b>` : '') + `<span>${esc(dtPill(TL.cur))}</span>`; lbl.title = fmt(shown) + ' ' + t('arcs'); }
+  if (lbl) { lbl.innerHTML = (TL.live ? `<b class="tl-now"><i></i>${t('En direct')}</b>` : '') + `<span>${esc(dtPill(TL.cur))}</span>` + (TL.live && !shown ? `<span class="tl-wait">${t('En attente d\'attaques…')}</span>` : ''); lbl.title = fmt(shown) + ' ' + t('arcs'); }
   if (!TL.playing || nowMs - TL.panelAt > 250 || atEnd) { TL.panelAt = nowMs; tlPanels(hi); }
 }
 const dtPill = ms => { const d = new Date(ms); return d.toLocaleDateString(DTL(), { day: '2-digit', month: 'short', year: 'numeric' }) + ' · ' + d.toLocaleTimeString(DTL(), { hour: '2-digit', minute: '2-digit', second: '2-digit' }); };
@@ -1579,6 +1582,8 @@ function tlUi() {
   p.setAttribute('aria-label', t(TL.playing ? 'Pause' : 'Relire la période')); p.title = p.getAttribute('aria-label');
   p.classList.toggle('on', TL.playing);
   l.classList.toggle('on', TL.live); l.setAttribute('aria-pressed', String(TL.live));
+  const TLAB = TL.live ? { s: '5 min', m: '30 min', l: '2 h' } : { s: t('Courte'), m: t('Moyenne'), l: t('Longue') };
+  $$('[data-trail]').forEach(b => { b.textContent = TLAB[b.dataset.trail]; b.title = TL.live ? t('Durée d\'affichage d\'un arc après l\'attaque') : t('Durée d\'affichage relative à la période rejouée'); });
   $('#mapTl')?.classList.toggle('replay', !TL.live);
 }
 function tlTick(now) {
@@ -1930,7 +1935,9 @@ started = true;
 // Lien partagé (#vue?q=…) prioritaire, sinon dernière vue ouverte.
 if (!applyHash(true)) go(TABS.includes(ls.get('tab')) ? ls.get('tab') : 'dash');
 paintSnapshot(); load(); loadHealth(); loadMe();
-setInterval(() => { if (!document.hidden && !mdOpen()) load(); }, 60000);
+setInterval(() => { if (!document.hidden && !mdOpen() && !(tab === 'map' && TL.live)) load(); }, 60000);
+// Carte en direct : données relues toutes les 15 s pour que les nouvelles attaques apparaissent vite.
+setInterval(() => { if (!document.hidden && !mdOpen() && tab === 'map' && TL.live) load(); }, 15000);
 setInterval(() => { if (!document.hidden) loadHealth(); }, 30000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { load(); loadHealth(); } });
 }

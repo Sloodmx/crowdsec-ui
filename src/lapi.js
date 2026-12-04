@@ -153,7 +153,7 @@ const MAX_DECISIONS = 50000;
  * - Après une action (ban, débannissement, suppression), le cache est corrigé immédiatement puis
  *   resynchronisé en arrière-plan.
  */
-const H_BASE = 720, INC_MS = 20000, FULL_MS = 10 * 60000, DEC_MS = 30000, IDLE_MS = 30 * 60000;
+const H_BASE = 720, INC_MS = 10000, FULL_MS = 10 * 60000, DEC_MS = 30000, IDLE_MS = 30 * 60000;
 const AL = { map: null, sorted: null, t: 0, full: 0, ok: false, p: null, inc: null, quick: new Map(), err: null };
 const DC = { raw: null, t: 0, p: null, views: {}, ok: false, ms: 0, err: null };
 let lastUse = 0;
