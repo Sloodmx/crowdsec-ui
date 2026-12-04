@@ -6,25 +6,34 @@ services:
     ports:
       - "3000:3000"
     volumes:
-      - ./data:/data                                  # domaines DDNS suivis
-      - /var/run/docker.sock:/var/run/docker.sock     # requis pour modifier les allowlists (cscli)
+      - ./data:/data                                  # persistent state (stats, DDNS, notifications, blocklists)
+      - /var/run/docker.sock:/var/run/docker.sock     # required to edit allowlists (cscli)
+    # Hardening: read-only root filesystem, no privilege escalation, no Linux capabilities.
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
     environment:
-      LAPI_URL: "http://192.168.0.X:8080"             # LAPI du Pi5
+      LAPI_URL: "http://192.168.0.X:8080"             # CrowdSec LAPI
       MACHINE_ID: "webui"
-      MACHINE_PASSWORD: "change-moi"
+      MACHINE_PASSWORD: "change-me"                   # cscli machines add webui -p '<random password>'
       AUTH_USER: "admin"
-      AUTH_PASS: "change-moi-aussi"
-      # LAPI_BOUNCER_KEY: ""                          # optionnel : dédoublonnage des blocklists vs décisions existantes (cscli bouncers add blocklist-import)
-      CROWDSEC_CONTAINER: "crowdsec"                  # nom du conteneur CrowdSec (LAPI)
-      READ_ONLY: "false"                              # true = aucune modification possible
-      # READONLY_USER: "viewer"                       # compte lecture seule (avec READONLY_PASS)
-      # READONLY_PASS: "change-moi"
-      STATS_DAYS: "90"                                # rétention de l'historique (jours)
-      AUDIT_FILE: "/data/audit.log"                   # journal des actions (ban, unban, allowlist…)
-      DDNS_INTERVAL: "300"                            # secondes entre chaque résolution DNS
+      AUTH_PASS: "change-me-too"                      # at least 12 random characters
+      # LAPI_BOUNCER_KEY: ""                          # optional: skip already-banned IPs during blocklist imports (cscli bouncers add crowdsec-ui)
+      CROWDSEC_CONTAINER: "crowdsec"                  # name of the CrowdSec (LAPI) container
+      READ_ONLY: "false"                              # true = no changes possible
+      # READONLY_USER: "viewer"                       # optional read-only account (with READONLY_PASS)
+      # READONLY_PASS: "change-me"
+      STATS_DAYS: "90"                                # history retention (days)
+      AUDIT_FILE: "/data/audit.log"                   # audit log of every change (ban, unban, allowlist…)
+      DDNS_INTERVAL: "300"                            # seconds between DNS re-resolutions
       METRICS_URLS: "Pi5=http://192.168.0.X:6060/metrics;TrueNAS=http://192.168.0.Y:6060/metrics;Oracle VPS=http://10.0.0.Z:6060/metrics"
-      # MAP_SERVER_LAT: "48.8566"                   # optionnel : force la latitude du serveur
-      # MAP_SERVER_LON: "2.3522"                    # optionnel : force la longitude du serveur
-      # MAP_SERVER_NAME: "Pi5"                      # nom du serveur (infobulle de la carte)
-      # FEED_MAX_BYTES: "26214400"                  # optionnel : taille max d'un flux de blocklist (25 Mo)
-      # FEED_CONCURRENCY: "3"                       # optionnel : flux téléchargés en parallèle (1-8)
+      # TRUST_PROXY: "true"                           # behind a reverse proxy: read the client IP from X-Forwarded-For
+      # ALLOWED_HOSTS: "crowdsec.example.com,192.168.0.X"  # accepted Host headers (blocks DNS rebinding)
+      # GEOIP_LOOKUP: "false"                         # do not send unknown IPs to ipwho.is for country/AS lookup
+      # MAP_SERVER_LAT: "48.8566"                     # optional: force the server latitude
+      # MAP_SERVER_LON: "2.3522"                      # optional: force the server longitude
+      # MAP_SERVER_NAME: "Pi5"                        # server name (map tooltip)
+      # FEED_MAX_BYTES: "26214400"                    # optional: max size of a blocklist feed (25 MB)
+      # FEED_CONCURRENCY: "3"                         # optional: feeds downloaded in parallel (1-8)

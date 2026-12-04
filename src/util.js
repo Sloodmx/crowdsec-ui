@@ -37,6 +37,22 @@ function httpUrl(u, max = 2048) {
   if (!s || s.length > max) return false;
   try { const x = new URL(s); return x.protocol === 'http:' || x.protocol === 'https:'; } catch { return false; }
 }
+/** Plage trop large pour un ban manuel ou un flux : IPv4 < /8, IPv6 < /32 (ex. 0.0.0.0/0 bannirait tout Internet). */
+function isTooBroad(v) {
+  const [a, m] = String(v ?? '').split('/');
+  if (m === undefined) return false;
+  return net.isIP(a) === 4 ? +m < 8 : +m < 32;
+}
+/** URL pointant vers un service de métadonnées cloud (SSRF) : 169.254.0.0/16, fd00:ec2::254, noms connus. */
+function isMetadataUrl(u) {
+  try {
+    const h = new URL(String(u)).hostname.replace(/^\[|\]$/g, '').toLowerCase();
+    return /^169\.254\./.test(h) || /^fe80:/i.test(h) || h === 'fd00:ec2::254' || h === '100.100.100.200' ||
+      h === 'metadata.google.internal' || h === 'metadata' || h.endsWith('.metadata.google.internal');
+  } catch { return true; }
+}
+/** Texte libre passé en argument à cscli : on retire les tirets initiaux (évite qu'il soit lu comme une option). */
+const cliText = (s, max) => cleanText(s, max).replace(/^-+\s*/, '');
 const cleanText = (s, max) => String(s ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max);
 function intIn(v, d, min, max) {
   const n = Math.round(Number(v));
@@ -115,5 +131,5 @@ const readBody = (req, max = 1048576) => new Promise((ok, ko) => {
 
 module.exports = {
   bad, isIpOrCidr, DUR, durMs, validDuration, NAME, DOM, HEADER_NAME, isPrivateIp, httpUrl, cleanText, intIn,
-  redact, withLock, singleFlight, pool, readLimited, readBody,
+  redact, withLock, singleFlight, pool, readLimited, readBody, isTooBroad, isMetadataUrl, cliText,
 };

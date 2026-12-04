@@ -71,10 +71,24 @@
     // Paramètres / divers
     'Langue de l\'interface': 'Interface language', 'Appliquée immédiatement, sans rechargement.': 'Applied immediately, no reload.', 'Position du serveur': 'Server location', 'Détectée automatiquement à partir de l\'IP du serveur.': 'Detected automatically from the server IP.', 'Actualiser': 'Refresh',
     'Afficher plus': 'Show more', 'Apparence': 'Appearance', 'Sombre': 'Dark', 'Clair': 'Light', 'Système': 'System', 'Chargement…': 'Loading…', 'Position indisponible (accès Internet requis).': 'Location unavailable (Internet access required).', 'Position indisponible': 'Location unavailable',
-    'Annuler': 'Cancel', 'Pays et AS fournis par ipwho.is (IP inconnue des alertes CrowdSec).': 'Country and AS provided by ipwho.is (IP not found in CrowdSec alerts).', 'Date du ban': 'Ban date', 'Durée restante': 'Time left', 'échec': 'failed', 'Confirmer': 'Confirm', 'Valider': 'OK', 'Pays inconnu': 'Unknown country',
+    // Messages d'erreur renvoyés par le serveur
+    '10 en-têtes maximum': '10 headers maximum', '50 flux personnalisés maximum': '50 custom feeds maximum', 'AUTH_PASS manquant': 'AUTH_PASS missing',
+    'Auth LAPI échouée': 'LAPI authentication failed', 'Canal de notification inconnu': 'Unknown notification channel', 'Canal introuvable': 'Channel not found',
+    'Docker timeout': 'Docker timeout', 'Durée invalide (ex : 24h, 7d)': 'Invalid duration (e.g. 24h, 7d)', 'Durée invalide (ex : 4h, 7d, max 3650d)': 'Invalid duration (e.g. 4h, 7d, max 3650d)',
+    'En-tête X-Requested-With manquant (CSRF)': 'Missing X-Requested-With header (CSRF)', 'En-têtes invalides': 'Invalid headers', 'Expiration invalide (ex : 7d)': 'Invalid expiration (e.g. 7d)',
+    'Flux inconnu': 'Unknown feed', 'IP invalide': 'Invalid IP', 'IP ou CIDR invalide': 'Invalid IP or CIDR', 'Import déjà en cours': 'Import already running', 'Introuvable': 'Not found',
+    'JSON invalide': 'Invalid JSON', 'Mode lecture seule': 'Read-only mode', 'Méthode non autorisée': 'Method not allowed', 'Nom de liste invalide': 'Invalid list name',
+    'Nom et filtre requis': 'Name and filter required', 'Nom invalide (lettres, chiffres, . _ -)': 'Invalid name (letters, digits, . _ -)', 'Opération inconnue': 'Unknown operation',
+    'Paramètres invalides': 'Invalid parameters', 'Preset invalide': 'Invalid preset', 'Requête trop volumineuse': 'Request too large', 'Route inconnue': 'Unknown route',
+    'Règle introuvable': 'Rule not found', 'Règle invalide (type ou canal)': 'Invalid rule (type or channel)', 'Type de canal invalide': 'Invalid channel type', 'Type invalide': 'Invalid type',
+    'URL invalide (http(s)://…)': 'Invalid URL (http(s)://…)', 'URL invalide': 'Invalid URL', 'Valeur invalide : IP, CIDR ou nom de domaine attendu': 'Invalid value: IP, CIDR or domain name expected',
+    'canal manquant': 'missing channel', 'Erreur interne (voir les logs du conteneur)': 'Internal error (see container logs)', 'Résolution DNS échouée': 'DNS resolution failed', 'Résolution DNS partielle': 'Partial DNS resolution',
+    'Socket Docker introuvable': 'Docker socket not found',
+    'Annuler': 'Cancel', 'Bannir votre propre IP ?': 'Ban your own IP?', 'Bannir quand même': 'Ban anyway', 'Annulé': 'Cancelled', 'Ban refusé : plage trop large (minimum /8 en IPv4, /32 en IPv6)': 'Ban refused: range too broad (minimum /8 for IPv4, /32 for IPv6)', 'Plage trop large (minimum /8 en IPv4, /32 en IPv6)': 'Range too broad (minimum /8 for IPv4, /32 for IPv6)', 'Pays et AS fournis par ipwho.is (IP inconnue des alertes CrowdSec).': 'Country and AS provided by ipwho.is (IP not found in CrowdSec alerts).', 'Date du ban': 'Ban date', 'Durée restante': 'Time left', 'échec': 'failed', 'Confirmer': 'Confirm', 'Valider': 'OK', 'Pays inconnu': 'Unknown country',
   };
 
-  let lang = (() => { try { return localStorage.getItem('lang') === 'en' ? 'en' : 'fr'; } catch { return 'fr'; } })();
+  // Anglais par défaut ; le français reste disponible et mémorisé dans le navigateur.
+  let lang = (() => { try { return localStorage.getItem('lang') === 'fr' ? 'fr' : 'en'; } catch { return 'en'; } })();
   const origText = [], origAttr = [];
   const ATTRS = ['placeholder', 'title', 'aria-label'];
 
@@ -103,5 +117,22 @@
     apply();
   }
 
-  window.I18N = { t, T, capture, apply, setLang, EN, get lang() { return lang; } };
+  /** Traduit un message d'erreur serveur (texte exact, préfixe connu ou « libellé : détail »). */
+  const PREFIX = [
+    ['Login LAPI refusé', 'LAPI login refused'], ['Réponse de login LAPI invalide', 'Invalid LAPI login response'], ["Échec de l'envoi : ", 'Delivery failed: '],
+    ['En-tête réservé : ', 'Reserved header: '], ["Nom d'en-tête invalide : ", 'Invalid header name: '], ["Valeur d'en-tête invalide : ", 'Invalid header value: '],
+    ['Réponse trop volumineuse', 'Response too large'], ['Allowlists indisponibles : ', 'Allowlists unavailable: '], ['Dédoublonnage LAPI : ', 'LAPI deduplication: '],
+    ['Conteneur ', 'Container '], ['Ban refusé : cette IP ou plage contient votre propre adresse', 'Ban refused: this IP or range contains your own address'], ['Ban refusé', 'Ban refused'],
+  ];
+  function tr(m) {
+    m = String(m ?? '');
+    if (lang !== 'en' || !m) return m;
+    if (EN[m] != null) return EN[m];
+    for (const [fr, en] of PREFIX) if (m.startsWith(fr)) return (en + m.slice(fr.length)).replace(' sur ', ' on ').replace(' pour la machine ', ' for machine ').replace(' introuvable', ' not found').replace(' arrêté', ' stopped');
+    const i = m.indexOf(' : ');
+    if (i > 0 && EN[m.slice(0, i)] != null) return EN[m.slice(0, i)] + ': ' + m.slice(i + 3);
+    return m;
+  }
+
+  window.I18N = { t, T, tr, capture, apply, setLang, EN, get lang() { return lang; } };
 })();

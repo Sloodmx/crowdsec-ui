@@ -1,0 +1,64 @@
+# Security
+
+## Reporting a vulnerability
+
+Please **do not open a public issue** for security problems. Use GitHub's private reporting instead: *Security* tab → *Report a vulnerability*. Include the version (shown under the logo), the steps to reproduce and the impact. You can expect an answer within a few days.
+
+## Threat model
+
+CrowdSec Web UI is an **administration tool**. Anyone with the admin account can ban or unban any IP, edit allowlists and, through the Docker socket, run `cscli` inside the CrowdSec container. It is designed for a **trusted LAN or a VPN**, optionally behind a TLS reverse proxy. It is **not** designed to be exposed directly to the Internet.
+
+| Asset | Protected by |
+|---|---|
+| Ban / unban / allowlist actions | HTTP Basic auth, CSRF header, read-only role, audit log |
+| LAPI machine credentials, bouncer key | Environment variables only, never sent to the browser |
+| Notification tokens and custom headers | Masked in every API response, log and error message; `notif.json` written with mode `0600` |
+| Host (via the Docker socket) | Same host as the LAPI only; `cscli` is executed with an argument array, never through a shell |
+
+## Security audit (v2.2.0)
+
+The whole code base (`server.js`, `src/`, `public/`, `Dockerfile`, `docker-compose.yml`) was reviewed in December 2026, and every finding below was fixed in v2.2.0.
+
+| # | Severity | Finding | Fix |
+|---|---|---|---|
+| 1 | High | **Third-party scripts loaded from a CDN** (D3 and topojson-client from jsDelivr, floating major versions, no Subresource Integrity). A compromised CDN or package could run arbitrary JavaScript with admin rights. | D3 7.9.0 is bundled (`public/d3.min.js`) and topojson-client is replaced by a small audited decoder (`public/topo.js`). The CSP is now `script-src 'self'`. Only the world map *data* (JSON) is still fetched from a CDN. |
+| 2 | High | **A manual ban could cover the whole Internet or lock the admin out**: `0.0.0.0/0`, `::/0`, or a range containing the admin's own IP were accepted. | Ranges broader than /8 (IPv4) or /32 (IPv6) are refused. A ban that covers the requester's IP returns `409` and needs an explicit confirmation in the UI (`force`). |
+| 3 | Medium | **Blocklist feeds could push huge IPv6 ranges** (e.g. `2000::/3`), and **IPv6 allowlist ranges were ignored** during imports, so allowlisted IPv6 hosts could be banned. | Feeds: IPv6 prefixes shorter than /32 and special ranges (link-local, ULA, multicast, documentation, IPv4-mapped) are rejected. Allowlists are matched with `net.BlockList` for IPv4 and IPv6, addresses and ranges, in both directions. |
+| 4 | Medium | **Login rate limiting was bypassable or abusable behind a reverse proxy.** Every client shared the proxy IP, so one attacker could lock everyone out. The table of failed attempts was also unbounded. | New `TRUST_PROXY` option reads the client IP from the last `X-Forwarded-For` hop, which the client cannot spoof. The table is capped at 10,000 entries. Failed logins and lockouts are written to the audit log. |
+| 5 | Medium | **DNS rebinding** when authentication is disabled: a malicious site could make the browser talk to the UI as a same-origin page. | New `ALLOWED_HOSTS` option rejects unknown `Host` headers with `421`. A startup warning is printed when authentication is disabled. |
+| 6 | Medium | **SSRF to cloud metadata services**: notification URLs and custom feed URLs could target `169.254.169.254` and similar, e.g. on an Oracle Cloud VPS. Webhooks also followed redirects. | Link-local and known metadata hosts are rejected for channels and feeds, and webhook redirects are no longer followed. |
+| 7 | Low | **CSV formula injection**: exported cells starting with `=`, `+`, `-` or `@` (scenario names, AS names) could run as formulas in Excel or LibreOffice. | Such cells are prefixed with `'`. |
+| 8 | Low | **Option injection in `cscli` arguments**: a free-text description starting with `-` could be parsed as a `cscli` flag. | Leading dashes are stripped from every free-text argument. |
+| 9 | Low | **Slow-client denial of service**: Node's default timeouts are generous. | Header timeout 20 s, request timeout 60 s, keep-alive 5 s, at most 100 headers. |
+| 10 | Low | **Weak or default credentials were accepted silently.** | A warning is printed at startup for an empty `AUTH_USER`, short or default passwords (`change-me`, `admin`…) and a default `MACHINE_PASSWORD`. |
+| 11 | Low | **Privacy**: unknown IPs were always sent to `ipwho.is` for country / AS lookup. | New `GEOIP_LOOKUP=false` option disables it. |
+| 12 | Info | Missing defense-in-depth headers and a hardened container profile. | Added `Cross-Origin-Opener-Policy`, `Cross-Origin-Resource-Policy`, a stricter `Permissions-Policy`, HSTS when TLS is terminated by a trusted proxy, and `Cache-Control: no-store` on `401`. `docker-compose.yml` now uses a read-only root filesystem, `no-new-privileges` and `cap_drop: ALL`. IDs coming from the LAPI are now escaped in every HTML template. |
+
+### Already in place before this audit
+
+- Strict HTTP Basic parsing, constant-time credential comparison (SHA-256 + `timingSafeEqual`), and a lockout after 20 failures in 10 minutes.
+- CSRF protection: every write request needs `X-Requested-With: crowdsec-ui`, which forces a CORS preflight that no other origin can pass.
+- A read-only role, enforced on the server for every write route.
+- CSP without inline scripts, `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy: no-referrer`.
+- Validation of IPs, CIDR ranges, durations, list names, URLs (`http` / `https` only), HTTP header names and values, and numeric ranges. JSON bodies are capped at 1 MB.
+- Downloaded blocklists are capped in size (`FEED_MAX_BYTES`) and concurrency (`FEED_CONCURRENCY`).
+- Atomic, serialized writes of the state files; background jobs never overlap.
+- Secrets redacted from errors and logs; an audit log of every change.
+
+### Accepted risks
+
+- **The Docker socket gives root-equivalent access to the host.** It is required to edit allowlists with `cscli`. If you do not need allowlist editing, remove the socket mount: the UI keeps working, and allowlists become read-only.
+- **HTTP Basic sends credentials with every request**, encoded but not encrypted. Use HTTPS (a reverse proxy) or a VPN when you are not on a trusted LAN.
+- **`style-src 'unsafe-inline'`** remains because the UI uses inline styles. Every dynamic value is HTML-escaped, so this does not allow script execution.
+- **The last displayed data is cached in the browser's `localStorage`** so pages appear instantly. Avoid using the UI from a shared computer.
+- **Admins can still point notification channels or feeds at internal hosts.** This is a feature, for example a webhook on your LAN; only cloud metadata endpoints are blocked.
+
+## Hardening checklist
+
+1. Set `AUTH_USER` and a random `AUTH_PASS` of 12 characters or more. Use `READONLY_USER` / `READONLY_PASS` for people who only need to look.
+2. Register the LAPI machine with a random password, not `change-me`.
+3. Keep the UI on your LAN or VPN. If you expose it, put it behind a TLS reverse proxy, set `TRUST_PROXY=true` and `ALLOWED_HOSTS`, and add an extra layer such as SSO, mTLS or an IP allowlist on the proxy.
+4. Keep `read_only`, `no-new-privileges` and `cap_drop: ALL` from the provided `docker-compose.yml`.
+5. Set `AUDIT_FILE=/data/audit.log` and review it, including `AUTH FAIL` and `AUTH LOCKOUT` entries.
+6. Remove the Docker socket mount if you do not edit allowlists from the UI.
+7. Watch the container logs for `SECURITY WARNING` lines at startup.

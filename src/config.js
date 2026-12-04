@@ -37,6 +37,11 @@ module.exports = Object.freeze({
   MAP_SERVER_LON: optNum(env.MAP_SERVER_LON),
   MAP_SERVER_NAME: env.MAP_SERVER_NAME || '',
 
+  // Sécurité (v2.2)
+  TRUST_PROXY: env.TRUST_PROXY === 'true',                       // lire l'IP client dans X-Forwarded-For (dernier saut)
+  ALLOWED_HOSTS: (env.ALLOWED_HOSTS || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean),
+  GEOIP_LOOKUP: env.GEOIP_LOOKUP !== 'false',                    // géolocalisation ipwho.is des IP inconnues
+
   // Nouveaux réglages optionnels (valeurs par défaut sûres)
   FEED_MAX_BYTES: num(env.FEED_MAX_BYTES, 25 * 1024 * 1024, 64 * 1024, 200 * 1024 * 1024),
   FEED_CONCURRENCY: num(env.FEED_CONCURRENCY, 3, 1, 8),

@@ -5,7 +5,7 @@ const C = require('./config');
 const store = require('./store');
 const docker = require('./docker');
 const { lapi, clearCache } = require('./lapi');
-const { bad, isIpOrCidr, NAME, DOM, validDuration, cleanText, withLock, singleFlight } = require('./util');
+const { bad, isIpOrCidr, NAME, DOM, validDuration, cliText, withLock, singleFlight, isTooBroad } = require('./util');
 
 const DDNS_FILE = 'ddns.json';
 let DDNS = store.load(DDNS_FILE, []);
@@ -74,7 +74,8 @@ function add({ list, value, description, expiration }) {
   value = String(value || '').trim();
   expiration = String(expiration || '').trim();
   if (expiration && !validDuration(expiration)) throw bad('Expiration invalide (ex : 7d)');
-  const desc = cleanText(description, 120);
+  const desc = cliText(description, 120);
+  if (isIpOrCidr(value) && isTooBroad(value)) throw bad('Plage trop large (minimum /8 en IPv4, /32 en IPv6)');
   if (!isIpOrCidr(value) && !DOM.test(value)) throw bad('Valeur invalide : IP, CIDR ou nom de domaine attendu');
   return withLock(LOCK, async () => {
     await ensureList(list);
@@ -104,7 +105,7 @@ function remove({ list, value }) {
 
 function create({ name, description }) {
   if (!NAME.test(name || '')) throw bad('Nom invalide (lettres, chiffres, . _ -)');
-  return withLock(LOCK, () => docker.cscli(['allowlists', 'create', name, '-d', cleanText(description, 120) || 'créée via web-ui']));
+  return withLock(LOCK, () => docker.cscli(['allowlists', 'create', name, '-d', cliText(description, 120) || 'créée via web-ui']));
 }
 
 function ddnsDelete(list, domain) {

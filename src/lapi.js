@@ -2,7 +2,7 @@
 // Client LAPI CrowdSec : authentification machine (login partagé), cache des données, état de santé.
 const net = require('net');
 const C = require('./config');
-const { bad, isIpOrCidr, validDuration, cleanText, redact } = require('./util');
+const { bad, isIpOrCidr, validDuration, cleanText, redact, isTooBroad } = require('./util');
 
 let token = null, exp = 0, loginP = null;
 const health = { ok: null, at: 0, err: '', fetchMs: 0 };
@@ -211,9 +211,12 @@ function startWarm() {
   setTimeout(() => getData(48).catch(() => {}), 2500);
 }
 
-async function ban({ ip, duration = '24h', reason = 'ban manuel (web-ui)', type = 'ban' }) {
+async function ban({ ip, duration = '24h', reason = 'ban manuel (web-ui)', type = 'ban', force = false }, requester) {
   ip = String(ip ?? '').trim(); duration = String(duration ?? '').trim();
   if (!isIpOrCidr(ip)) throw bad('IP ou CIDR invalide');
+  if (isTooBroad(ip)) throw bad('Ban refusé : plage trop large (minimum /8 en IPv4, /32 en IPv6)');
+  // Anti auto-ban : refuse de bannir l'IP (ou une plage contenant l'IP) depuis laquelle l'admin se connecte.
+  if (!force && requester && covers(ip, requester)) { const e = bad('Ban refusé : cette IP ou plage contient votre propre adresse (' + requester + ')', 409); e.code = 'SELF_BAN'; throw e; }
   if (!validDuration(duration)) throw bad('Durée invalide (ex : 4h, 7d, max 3650d)');
   if (!['ban', 'captcha', 'throttle'].includes(type)) throw bad('Type invalide');
   const why = cleanText(reason, 120) || 'ban manuel (web-ui)';
@@ -285,7 +288,7 @@ async function ipInfo(ip) {
   const own = [...H, ...A].filter(srcIs);
   const src = own.find(x => x.source?.cn || x.source?.as_name)?.source || own[0]?.source || {};
   const out = { ip, cn: src.cn, as: src.as_name, asn: src.as_number, range: src.range, decisions, alerts, geo: 'crowdsec' };
-  if (!out.cn && !out.as && !ip.includes('/')) {
+  if (C.GEOIP_LOOKUP && !out.cn && !out.as && !ip.includes('/')) {
     const g = await require('./geo').lookupIp(ip).catch(() => null);
     if (g) Object.assign(out, { cn: g.cc, as: g.as, asn: g.asn, geo: 'ipwho.is' });
   }

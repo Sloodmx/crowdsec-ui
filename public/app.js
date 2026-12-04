@@ -2,6 +2,7 @@
 'use strict';
 (() => {
 const { t, T } = I18N;
+const tr = m => I18N.tr(m);
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const RM = (() => { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return false; } })();
@@ -92,7 +93,7 @@ async function api(m, u, b) {
   const r = await fetch(u, { method: m, headers: h, body: b ? JSON.stringify(b) : undefined });
   const txt = await r.text();
   let j = {}; try { j = txt ? JSON.parse(txt) : {}; } catch {}
-  if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
+  if (!r.ok) { const e = new Error(tr(j.error || ('HTTP ' + r.status))); e.status = r.status; throw e; }
   return j;
 }
 const showErr = e => { $('#msg').textContent = t('Erreur') + ' : ' + e.message; };
@@ -334,8 +335,8 @@ async function loadHealth() {
     const h = await api('GET', '/api/health');
     document.body.classList.toggle('ro', !!h.ro);
     if (h.version) { const v = $('#appVer'); if (v) v.textContent = 'v' + h.version; }
-    hset('#hLapi', h.lapi.ok === false ? 'err' : h.lapi.ok ? 'ok' : '', h.lapi.ok === false ? t('erreur') : h.lapi.fetchMs ? (h.lapi.fetchMs / 1000).toFixed(1) + ' s' : h.lapi.at ? ago(h.lapi.at) : '…', h.lapi.err || (h.lapi.fetchMs ? T('Durée du dernier chargement complet depuis le LAPI', 'Last full LAPI load time') : ''));
-    hset('#hDocker', h.docker.ok ? 'ok' : 'err', h.docker.ok ? 'OK' : h.docker.socket ? t('erreur') : t('absent'), h.docker.err || '');
+    hset('#hLapi', h.lapi.ok === false ? 'err' : h.lapi.ok ? 'ok' : '', h.lapi.ok === false ? t('erreur') : h.lapi.fetchMs ? (h.lapi.fetchMs / 1000).toFixed(1) + ' s' : h.lapi.at ? ago(h.lapi.at) : '…', tr(h.lapi.err) || (h.lapi.fetchMs ? T('Durée du dernier chargement complet depuis le LAPI', 'Last full LAPI load time') : ''));
+    hset('#hDocker', h.docker.ok ? 'ok' : 'err', h.docker.ok ? 'OK' : h.docker.socket ? t('erreur') : t('absent'), tr(h.docker.err) || '');
     hset('#hStats', h.stats.ok === false ? 'err' : h.stats.last ? 'ok' : '', h.stats.last ? ago(h.stats.last) : t('jamais'), h.stats.err || '');
     hset('#hDdns', h.ddns.errors ? 'warn' : h.ddns.last ? 'ok' : '', h.ddns.running ? '…' : h.ddns.errors ? h.ddns.errors + ' ' + t('erreur(s)') : h.ddns.last ? ago(h.ddns.last) : t('jamais'));
     hset('#hBl', h.blocklists.running ? 'warn' : h.blocklists.errors ? 'warn' : h.blocklists.last ? 'ok' : '', h.blocklists.running ? t('import…') : h.blocklists.last ? ago(h.blocklists.last) : t('jamais'));
@@ -469,9 +470,20 @@ function banDlg(ip = '', { reason = '' } = {}) {
     e.preventDefault();
     const d = $('#qbDur').value.trim() || dur, target = $('#qbIp').value.trim();
     const btn = e.submitter; if (btn) btn.disabled = true;
-    try { await api('POST', '/api/ban', { ip: target, duration: d, type, reason: $('#qbR').value.trim() }); closeModal(true); toast(`${t('IP bannie')} : ${target} (${type}, ${d})`); load(); }
-    catch (x) { fail(x); if (btn) btn.disabled = false; }
+    const body = { ip: target, duration: d, type, reason: $('#qbR').value.trim() };
+    try { await postBan(body); if (mdOpen()) closeModal(true); toast(`${t('IP bannie')} : ${target} (${type}, ${d})`); load(); }
+    catch (x) { if (!x.cancelled) fail(x); if (btn?.isConnected) btn.disabled = false; }
   };
+}
+/** Envoie un ban ; si le serveur refuse un auto-ban (409), demande une confirmation explicite puis force. */
+async function postBan(body) {
+  try { return await api('POST', '/api/ban', body); }
+  catch (e) {
+    if (e.status !== 409) throw e;
+    const ok = await confirmDlg({ title: t('Bannir votre propre IP ?'), body: esc(e.message), target: [['IP', body.ip]], ok: t('Bannir quand même'), danger: true });
+    if (!ok) { const c = new Error(t('Annulé')); c.cancelled = true; throw c; }
+    return api('POST', '/api/ban', { ...body, force: true });
+  }
 }
 async function unbanDecision(id, value) {
   if (!await confirmDlg({ title: t('Débannir cette décision ?'), target: [[t('Valeur'), value], [t('Identifiant'), '#' + id]], ok: t('Débannir'), danger: true })) return false;
@@ -496,7 +508,7 @@ async function alQuickDlg(ip) {
 const infoCell = (l, v) => `<div><div class="il">${t(l)}</div><div class="iv">${v}</div></div>`;
 function decisionsBlock(info) {
   return `<div class="md-section"><h4>${t('Décisions actives sur cette IP')}</h4>${info?.decisions?.length
-    ? `<div class="tw"><table><tr><th>${t('Valeur')}</th><th>${t('Type')}</th><th>${t('Origine')}</th><th>${t('Scénario')}</th><th>${t('Date du ban')}</th><th>${t('Durée restante')}</th><th></th></tr>${info.decisions.map(d => `<tr><td class="ip">${esc(d.value)}</td><td>${dtag(d)}</td><td>${esc(d.origin)}${d.ext ? ' <span class="badge sim">ext</span>' : ''}</td><td>${esc(d.scenario)}</td><td>${fd(d.at)}</td><td title="${esc(d.duration)}">${fmtDur(d.duration)}</td><td class="n"><button class="xs w" data-undec="${d.id}|${esc(d.value)}">${t('Débannir')}</button></td></tr>`).join('')}</table></div>`
+    ? `<div class="tw"><table><tr><th>${t('Valeur')}</th><th>${t('Type')}</th><th>${t('Origine')}</th><th>${t('Scénario')}</th><th>${t('Date du ban')}</th><th>${t('Durée restante')}</th><th></th></tr>${info.decisions.map(d => `<tr><td class="ip">${esc(d.value)}</td><td>${dtag(d)}</td><td>${esc(d.origin)}${d.ext ? ' <span class="badge sim">ext</span>' : ''}</td><td>${esc(d.scenario)}</td><td>${fd(d.at)}</td><td title="${esc(d.duration)}">${fmtDur(d.duration)}</td><td class="n"><button class="xs w" data-undec="${esc(d.id)}|${esc(d.value)}">${t('Débannir')}</button></td></tr>`).join('')}</table></div>`
     : `<div class="empty" style="padding:10px">${t('Aucune décision active')}</div>`}</div>`;
 }
 const ipActions = ip => `<button data-copy="${esc(ip)}">${ICO.copy} ${t('Copier l\'IP')}</button><button class="w" data-alq="${esc(ip)}">${t('Ajouter à l\'allowlist')}</button><button class="red w" data-qban="${esc(ip)}">${t('Bannir')}</button>`;
@@ -510,7 +522,7 @@ async function ipDlg(ip) {
     <div class="info-grid">${infoCell('Pays', cc(info.cn))}${infoCell('AS', esc(info.as || '-') + (info.asn ? ` <span class="tx-muted">AS${esc(info.asn)}</span>` : ''))}${infoCell('Plage', `<span class="ip">${esc(info.range || '-')}</span>`)}</div>
     ${info.geo === 'ipwho.is' ? `<p class="help" style="margin-top:-6px">${t('Pays et AS fournis par ipwho.is (IP inconnue des alertes CrowdSec).')}</p>` : ''}
     ${info.err ? `<div class="alert-warn">${esc(info.err)}</div>` : ''}${decisionsBlock(info)}
-    <div class="md-section"><h4>${t('Alertes récentes de cette IP')}</h4>${info.alerts?.length ? `<div class="tw"><table><tr><th>#</th><th>${t('Date')}</th><th>${t('Scénario')}</th><th>${t('Machine')}</th></tr>${info.alerts.map(a => `<tr data-ad="${a.id}" tabindex="0"><td class="tx-muted">${a.id}</td><td>${fd(a.at)}</td><td>${esc(a.scenario)}</td><td>${esc(a.m)}</td></tr>`).join('')}</table></div>` : `<div class="empty" style="padding:10px">${t('Aucune alerte')}</div>`}</div>
+    <div class="md-section"><h4>${t('Alertes récentes de cette IP')}</h4>${info.alerts?.length ? `<div class="tw"><table><tr><th>#</th><th>${t('Date')}</th><th>${t('Scénario')}</th><th>${t('Machine')}</th></tr>${info.alerts.map(a => `<tr data-ad="${esc(a.id)}" tabindex="0"><td class="tx-muted">${esc(a.id)}</td><td>${fd(a.at)}</td><td>${esc(a.scenario)}</td><td>${esc(a.m)}</td></tr>`).join('')}</table></div>` : `<div class="empty" style="padding:10px">${t('Aucune alerte')}</div>`}</div>
     <div class="md-actions"><button data-md="no">${t('Fermer')}</button>${ipActions(ip)}</div>`;
 }
 async function showAlert(id) {
@@ -525,7 +537,7 @@ async function showAlert(id) {
         ${infoCell('Catégorie', esc(cat(a.scenario)))}${infoCell('Machine', esc(a.machine || '-'))}${infoCell('Date', fd(a.at))}</div>
       ${decisionsBlock(info)}
       <div class="md-section"><h4>${t('Événements (25 max)')}</h4>${(a.events || []).slice(0, 25).map(e => `<div class="md-event"><small>${fd(e.timestamp)}</small><br>${(e.meta || []).map(m => `<code>${esc(m.key)}</code> = ${esc(String(m.value).slice(0, 300))}`).join('<br>')}</div>`).join('') || `<div class="empty" style="padding:10px">${t('Aucune donnée')}</div>`}</div>
-      <div class="md-actions"><button data-md="no">${t('Fermer')}</button><button class="w" data-ardel="${a.id}">${t('Supprimer l\'alerte')}</button>${ip ? ipActions(ip) : ''}</div>`;
+      <div class="md-actions"><button data-md="no">${t('Fermer')}</button><button class="w" data-ardel="${esc(a.id)}">${t('Supprimer l\'alerte')}</button>${ip ? ipActions(ip) : ''}</div>`;
   } catch (e) { closeModal(false); fail(e); }
 }
 document.addEventListener('click', async e => {
@@ -572,7 +584,8 @@ function download(name, type, content) {
   a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 function downloadCsv(name, headers, rows) {
-  const q = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+  // Anti « CSV injection » : une cellule commençant par = + - @ ou tabulation serait exécutée comme formule.
+  const q = v => { let x = String(v ?? ''); if (/^[=+\-@\t\r]/.test(x)) x = "'" + x; return '"' + x.replace(/"/g, '""') + '"'; };
   download(name, 'text/csv;charset=utf-8', '﻿' + [headers, ...rows].map(r => r.map(q).join(',')).join('\r\n'));
 }
 const stamp = () => new Date().toISOString().slice(0, 10);
@@ -594,7 +607,7 @@ PG_RENDER.dec = RENDER.dec = function renderDec() {
   const R = decData();
   $('#dn').textContent = R.length === D.decisions.length ? fmt(D.decisions.length) : fmt(R.length) + ' / ' + fmt(D.decisions.length);
   const head = '<tr>' + thSort([['value', 'IP'], ['type', 'Type'], ['scenario', 'Scénario'], ['origin', 'Origine'], ['cn', 'Pays'], ['at', 'Date du ban'], ['duration', 'Durée restante']], decSort, 'dsort') + '<th></th></tr>';
-  const rows = pageSlice('dec', R).map(d => `<tr><td class="ip"><button class="row-link ip" data-ipd="${esc(d.value)}">${esc(d.value)}</button></td><td>${dtag(d)}</td><td>${esc(d.scenario)}</td><td>${esc(d.origin)}${d.ext ? ' <span class="badge sim">ext</span>' : ''}</td><td>${cc(d.cn)}</td><td>${fd(d.at)}</td><td title="${esc(d.duration)}">${fmtDur(d.duration)}</td><td class="n"><span class="row-actions"><button class="xs w" data-undec="${d.id}|${esc(d.value)}">${t('Débannir')}</button></span></td></tr>`).join('');
+  const rows = pageSlice('dec', R).map(d => `<tr><td class="ip"><button class="row-link ip" data-ipd="${esc(d.value)}">${esc(d.value)}</button></td><td>${dtag(d)}</td><td>${esc(d.scenario)}</td><td>${esc(d.origin)}${d.ext ? ' <span class="badge sim">ext</span>' : ''}</td><td>${cc(d.cn)}</td><td>${fd(d.at)}</td><td title="${esc(d.duration)}">${fmtDur(d.duration)}</td><td class="n"><span class="row-actions"><button class="xs w" data-undec="${esc(d.id)}|${esc(d.value)}">${t('Débannir')}</button></span></td></tr>`).join('');
   $('#dt').innerHTML = head + (rows || `<tr class="empty-row"><td colspan="8">${t('Aucune décision')}</td></tr>`);
   $('#dtMore').innerHTML = pagerHtml('dec', R.length);
 };
@@ -603,7 +616,7 @@ $('#bb').onclick = async () => {
   const ip = $('#bi').value.trim(), d = $('#bd').value.trim(), ty = $('#bt').value, r = $('#br').value.trim();
   if (!ip) { $('#bi').focus(); return; }
   if (!await confirmDlg({ title: t('Bannir') + ' ?', target: [['IP', ip], [t('Type'), ty], [t('Durée'), d], [t('Raison'), r]], ok: t('Bannir'), danger: true })) return;
-  try { await api('POST', '/api/ban', { ip, duration: d, type: ty, reason: r }); toast(t('IP bannie') + ' : ' + ip); $('#bi').value = ''; load(); } catch (e) { fail(e); }
+  try { await postBan({ ip, duration: d, type: ty, reason: r }); toast(t('IP bannie') + ' : ' + ip); $('#bi').value = ''; load(); } catch (e) { if (!e.cancelled) fail(e); }
 };
 $('#bi').addEventListener('keydown', e => { if (e.key === 'Enter') $('#bb').click(); });
 $('#decExport').onclick = () => downloadCsv('decisions-' + stamp() + '.csv', ['IP', t('Type'), t('Scénario'), t('Origine'), t('Pays'), t('Date du ban'), t('Durée restante')], decData().map(d => [d.value, d.type, d.scenario, d.origin, cname(d.cn), d.at || '', d.duration]));
@@ -628,7 +641,7 @@ PG_RENDER.alr = RENDER.alr = function renderALR() {
     $('#atMore').innerHTML = pagerHtml('alr', G.length);
   } else {
     const head = '<tr>' + thSort([['id', '#'], ['at', 'Date'], ['scenario', 'Scénario'], ['ip', 'IP'], ['cn', 'Pays'], ['as', 'AS'], ['m', 'Machine'], ['org', 'Origine'], ['dec', 'Déc.']], alrSort, 'asort') + '</tr>';
-    const rows = pageSlice('alr', L).map(a => `<tr data-ad="${a.id}" tabindex="0"><td class="tx-muted">${a.id}</td><td>${fd(a.at)}</td><td>${esc(a.scenario)}${a.sim ? ` <span class="badge sim">${t('simulé')}</span>` : ''}</td><td class="ip">${esc(a.ip)}</td><td>${cc(a.cn)}</td><td>${esc(a.as)}</td><td>${esc(a.m)}</td><td>${esc(a.org)}</td><td class="n">${a.dec || ''}</td></tr>`).join('');
+    const rows = pageSlice('alr', L).map(a => `<tr data-ad="${esc(a.id)}" tabindex="0"><td class="tx-muted">${esc(a.id)}</td><td>${fd(a.at)}</td><td>${esc(a.scenario)}${a.sim ? ` <span class="badge sim">${t('simulé')}</span>` : ''}</td><td class="ip">${esc(a.ip)}</td><td>${cc(a.cn)}</td><td>${esc(a.as)}</td><td>${esc(a.m)}</td><td>${esc(a.org)}</td><td class="n">${esc(a.dec || '')}</td></tr>`).join('');
     $('#at').innerHTML = head + (rows || `<tr class="empty-row"><td colspan="9">${t('Aucune alerte')}</td></tr>`);
     $('#atMore').innerHTML = pagerHtml('alr', L.length);
   }
@@ -867,7 +880,7 @@ LOADERS.al = { ttl: 30000, fetch: () => api('GET', '/api/allowlists'), skeleton(
   if (sv) $('#als').value = sv;
   $('#alc').innerHTML = (AL.docker ? '' : `<div class="alert-warn">${t('Socket Docker introuvable : lecture seule (voir docker-compose.yml).')}</div>`) + AL.lists.map(l => `<div class="c"><h3>${esc(l.name)} <span class="tx-muted" style="font-weight:400">${esc(l.description)}</span> <span class="badge ok">${l.items.length}</span></h3>
     <div class="tw"><table><tr><th>${t('Valeur')}</th><th>${t('Description')}</th><th>${t('Expire')}</th><th>${t('Ajouté')}</th><th></th></tr>${l.items.map(i => `<tr><td><code>${esc(i.value)}</code></td><td>${esc(i.description || '-')}</td><td>${i.expiration && !String(i.expiration).startsWith('0001') ? fd(i.expiration) : t('Jamais')}</td><td>${fd(i.created_at)}</td><td class="n"><button class="red xs w" data-alrm="${esc(l.name)}|${esc(i.value)}">${t('Retirer')}</button></td></tr>`).join('') || `<tr class="empty-row"><td colspan="5">${t('Aucune donnée')}</td></tr>`}</table></div></div>`).join('');
-  $('#ddt').innerHTML = `<tr><th>${t('Domaine')}</th><th>${t('Liste')}</th><th>${t('IPs actuelles')}</th><th>${t('Dernière vérif.')}</th><th>${t('État')}</th><th></th></tr>` + (AL.ddns.map(e => `<tr><td>${esc(e.domain)}</td><td>${esc(e.list)}</td><td class="ip">${esc((e.ips || []).join(', '))}</td><td>${fd(e.checked)}</td><td>${okBadge(e.error)}</td><td class="n"><button class="red xs w" data-ddel="${esc(e.list)}|${esc(e.domain)}">${t('Supprimer')}</button></td></tr>`).join('') || `<tr class="empty-row"><td colspan="6">${t('Aucune donnée')}</td></tr>`);
+  $('#ddt').innerHTML = `<tr><th>${t('Domaine')}</th><th>${t('Liste')}</th><th>${t('IPs actuelles')}</th><th>${t('Dernière vérif.')}</th><th>${t('État')}</th><th></th></tr>` + (AL.ddns.map(e => `<tr><td>${esc(e.domain)}</td><td>${esc(e.list)}</td><td class="ip">${esc((e.ips || []).join(', '))}</td><td>${fd(e.checked)}</td><td>${okBadge(tr(e.error))}</td><td class="n"><button class="red xs w" data-ddel="${esc(e.list)}|${esc(e.domain)}">${t('Supprimer')}</button></td></tr>`).join('') || `<tr class="empty-row"><td colspan="6">${t('Aucune donnée')}</td></tr>`);
 } };
 const alAct = async (fn, btn) => { if (btn) btn.disabled = true; try { await fn(); toast(t('Action effectuée')); ensure('al', true); } catch (e) { fail(e); } finally { if (btn) btn.disabled = false; } };
 $('#alb').onclick = e => alAct(async () => { await api('POST', '/api/allowlists/add', { list: $('#als').value, value: $('#alv').value.trim(), description: $('#ald').value, expiration: $('#ale').value.trim() }); $('#alv').value = ''; }, e.currentTarget);
@@ -956,9 +969,9 @@ LOADERS.nf = { ttl: 20000, fetch: () => api('GET', '/api/notif'), render: () => 
 const nfo = async (b, okMsg) => { try { await api('POST', '/api/notif', b); LOADERS.nf.data = await api('GET', '/api/notif'); LOADERS.nf.at = Date.now(); renderNF(); if (okMsg) toast(okMsg); return true; } catch (e) { fail(e); return false; } };
 function renderNF() {
   const N = LOADERS.nf.data; if (!N) return;
-  $('#nrc').innerHTML = N.channels.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('');
-  $('#nct').innerHTML = `<tr><th>${t('Nom')}</th><th>${t('Type')}</th><th>URL</th><th>${t('Token')}</th><th>${t('En-têtes')}</th><th></th></tr>` + (N.channels.map(c => `<tr><td>${esc(c.name)}</td><td><span class="badge ok">${esc(c.type)}</span></td><td class="ip">${esc(c.url)}</td><td>${c.k ? '••••' : '-'}</td><td class="ip">${esc(Object.keys(c.headers || {}).join(', ') || '-')}</td><td class="n"><span class="row-actions"><button class="xs w" data-nt="${c.id}">${t('Tester')}</button><button class="red xs w" data-ndc="${c.id}|${esc(c.name)}" aria-label="${t('Supprimer')}">✕</button></span></td></tr>`).join('') || `<tr class="empty-row"><td colspan="6">${t('Aucune donnée')}</td></tr>`);
-  $('#nrt').innerHTML = `<tr><th>${t('Nom')}</th><th>${t('Type')}</th><th>${t('Canal')}</th><th>${t('Fenêtre / seuil')}</th><th>${t('Filtre')}</th><th></th></tr>` + (N.rules.map(r => `<tr><td>${esc(r.name)}</td><td>${t(RULE_LBL[r.type] || r.type)}</td><td>${esc((N.channels.find(c => c.id === r.channel) || {}).name)}</td><td>${r.window} min / ${r.threshold}</td><td>${esc(r.scenario || '-')}</td><td class="n"><span class="row-actions"><button class="xs w${r.enabled ? ' on' : ''}" data-ntg="${r.id}" aria-pressed="${r.enabled}">${t(r.enabled ? 'Actif' : 'Inactif')}</button><button class="red xs w" data-ndr="${r.id}|${esc(r.name)}" aria-label="${t('Supprimer')}">✕</button></span></td></tr>`).join('') || `<tr class="empty-row"><td colspan="6">${t('Aucune donnée')}</td></tr>`);
+  $('#nrc').innerHTML = N.channels.map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
+  $('#nct').innerHTML = `<tr><th>${t('Nom')}</th><th>${t('Type')}</th><th>URL</th><th>${t('Token')}</th><th>${t('En-têtes')}</th><th></th></tr>` + (N.channels.map(c => `<tr><td>${esc(c.name)}</td><td><span class="badge ok">${esc(c.type)}</span></td><td class="ip">${esc(c.url)}</td><td>${c.k ? '••••' : '-'}</td><td class="ip">${esc(Object.keys(c.headers || {}).join(', ') || '-')}</td><td class="n"><span class="row-actions"><button class="xs w" data-nt="${esc(c.id)}">${t('Tester')}</button><button class="red xs w" data-ndc="${esc(c.id)}|${esc(c.name)}" aria-label="${t('Supprimer')}">✕</button></span></td></tr>`).join('') || `<tr class="empty-row"><td colspan="6">${t('Aucune donnée')}</td></tr>`);
+  $('#nrt').innerHTML = `<tr><th>${t('Nom')}</th><th>${t('Type')}</th><th>${t('Canal')}</th><th>${t('Fenêtre / seuil')}</th><th>${t('Filtre')}</th><th></th></tr>` + (N.rules.map(r => `<tr><td>${esc(r.name)}</td><td>${esc(t(RULE_LBL[r.type] || r.type))}</td><td>${esc((N.channels.find(c => c.id === r.channel) || {}).name)}</td><td>${esc(r.window)} min / ${esc(r.threshold)}</td><td>${esc(r.scenario || '-')}</td><td class="n"><span class="row-actions"><button class="xs w${r.enabled ? ' on' : ''}" data-ntg="${esc(r.id)}" aria-pressed="${r.enabled}">${t(r.enabled ? 'Actif' : 'Inactif')}</button><button class="red xs w" data-ndr="${esc(r.id)}|${esc(r.name)}" aria-label="${t('Supprimer')}">✕</button></span></td></tr>`).join('') || `<tr class="empty-row"><td colspan="6">${t('Aucune donnée')}</td></tr>`);
   renderNLog();
 }
 function renderNLog() {
@@ -1000,7 +1013,7 @@ const blo = async (b, okMsg) => { try { await api('POST', '/api/blocklists', b);
 function renderBL() {
   const BL = LOADERS.bl.data; if (!BL) return;
   const c = BL.cfg, l = BL.last, p = BL.progress;
-  const errs = l?.exErr ? ` · <span class="tx-danger">${esc(l.exErr)}</span>` : '';
+  const errs = l?.exErr ? ` · <span class="tx-danger">${esc(tr(l.exErr))}</span>` : '';
   $('#blc').innerHTML = `<div class="card-head"><h3><span>${ICO.block}</span>${t('Import de blocklists')}</h3><span class="tx-muted" style="font-size:12.5px">${BL.feeds.length} ${t('flux')} · ${t('dédoublonnage, allowlists respectées')}</span></div>
     <fieldset class="w" style="border:0;padding:0;margin:0"><div class="toolbar">
       <label class="check"><input type="checkbox" id="ble" ${c.enabled ? 'checked' : ''}> ${t('Import automatique')}</label>
@@ -1008,7 +1021,7 @@ function renderBL() {
       <div class="field"><label for="bld">${t('Durée')}</label><input id="bld" value="${esc(c.duration)}" class="w-sm" list="durList"></div>
       <div class="field"><label for="bli">${t('Intervalle (min)')}</label><input id="bli" value="${c.interval}" class="w-sm" inputmode="numeric" type="number" min="5" max="1440"></div>
       <div class="field"><label for="blm">${t('Max IPs')}</label><input id="blm" value="${c.max}" class="w-sm" inputmode="numeric" type="number" min="0" title="${t('0 = illimité (embedded : 15000)')}"></div>
-      <div class="field"><label for="bln">${t('Notif')}</label><select id="bln"><option value="">${t('aucune')}</option>${BL.channels.map(x => `<option value="${x.id}" ${x.id === c.channel ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></div>
+      <div class="field"><label for="bln">${t('Notif')}</label><select id="bln"><option value="">${t('aucune')}</option>${BL.channels.map(x => `<option value="${esc(x.id)}" ${x.id === c.channel ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></div>
     </div>
     <div class="toolbar"><button id="bls">${t('Enregistrer')}</button><button id="blr" class="on" ${BL.running ? 'disabled' : ''}>${t('Importer maintenant')}</button><button id="bly" ${BL.running ? 'disabled' : ''}>${t('Simulation')}</button><button id="blx" class="red ml-auto">${t('Purger les IPs importées')}</button></div></fieldset>
     ${p ? `<div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="${p.total}" aria-valuenow="${p.done}"><span style="width:${p.total ? p.done / p.total * 100 : 0}%"></span></div><div class="note">⏳ ${t('Import en cours…')} ${p.done}/${p.total} · ${fmt(p.pushed)} ${t('envoyées')}${p.current.length ? ' · ' + esc(p.current.join(', ')) : ''}</div>`
@@ -1024,9 +1037,9 @@ function renderBLFeeds() {
   const q = $('#blq').value.trim().toLowerCase(), st = $('#blqs').value;
   const F = BL.feeds.filter(f => (!q || (f.name + ' ' + f.url).toLowerCase().includes(q)) && (!st || (st === 'on' ? f.on : !!f.last?.err)));
   $('#blt').innerHTML = `<tr><th></th><th>${t('Flux')}</th><th>${t('Dernière exécution')}</th><th class="n">${t('Lues')}</th><th class="n">${t('Nouvelles')}</th><th class="n">${t('Ignorées')}</th><th class="n">${t('Envoyées')}</th><th>${t('État')}</th><th></th></tr>`
-    + (F.map(f => { const L = f.last; return `<tr><td><input type="checkbox" class="w" data-blt="${f.id}" ${f.on ? 'checked' : ''} aria-label="${esc(f.name)}"></td><td><a href="${esc(f.url)}" target="_blank" rel="noopener noreferrer" class="link">${esc(f.name)}</a>${f.custom ? ' <span class="badge sim">custom</span>' : ''}</td>
+    + (F.map(f => { const L = f.last; return `<tr><td><input type="checkbox" class="w" data-blt="${esc(f.id)}" ${f.on ? 'checked' : ''} aria-label="${esc(f.name)}"></td><td><a href="${esc(f.url)}" target="_blank" rel="noopener noreferrer" class="link">${esc(f.name)}</a>${f.custom ? ' <span class="badge sim">custom</span>' : ''}</td>
       <td class="feed-meta">${L?.at ? fd(L.at) + (L.dur ? ` · ${(L.dur / 1000).toFixed(1)} s` : '') + (L.dry ? ' · sim.' : '') : '-'}</td><td class="n">${L ? fmt(L.n) : '-'}</td><td class="n">${L ? fmt(L.new) : '-'}</td><td class="n">${L?.skipped != null ? fmt(L.skipped) : '-'}</td><td class="n">${L?.pushed != null ? fmt(L.pushed) : '-'}</td>
-      <td>${L ? (L.err ? `<div class="err-detail">${esc(L.err)}</div>` : '<span class="badge ok">OK</span>') : '<span class="tx-muted">-</span>'}</td><td class="n">${f.custom ? `<button class="red xs w" data-bld="${f.id}|${esc(f.name)}" aria-label="${t('Supprimer')}">✕</button>` : ''}</td></tr>`; }).join('') || `<tr class="empty-row"><td colspan="9">${t('Aucun flux')}</td></tr>`);
+      <td>${L ? (L.err ? `<div class="err-detail">${esc(tr(L.err))}</div>` : '<span class="badge ok">OK</span>') : '<span class="tx-muted">-</span>'}</td><td class="n">${f.custom ? `<button class="red xs w" data-bld="${esc(f.id)}|${esc(f.name)}" aria-label="${t('Supprimer')}">✕</button>` : ''}</td></tr>`; }).join('') || `<tr class="empty-row"><td colspan="9">${t('Aucun flux')}</td></tr>`);
 }
 $('#blq').addEventListener('input', renderBLFeeds); $('#blqs').onchange = renderBLFeeds;
 document.addEventListener('change', e => { if (e.target.dataset?.blt) blo({ op: 'toggle', id: e.target.dataset.blt, on: e.target.checked }); });

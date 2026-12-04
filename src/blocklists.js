@@ -6,7 +6,7 @@ const store = require('./store');
 const { lapi, clearCache } = require('./lapi');
 const allowlists = require('./allowlists');
 const notify = require('./notify');
-const { bad, validDuration, durMs, httpUrl, cleanText, intIn, pool, readLimited, redact } = require('./util');
+const { bad, validDuration, durMs, httpUrl, cleanText, intIn, pool, readLimited, redact, isMetadataUrl } = require('./util');
 
 const BLF = 'blocklists.json', BLS = 'blocklist-state.json';
 const GH = 'https://raw.githubusercontent.com/', BD = 'https://lists.blocklist.de/lists/', FH = GH + 'firehol/blocklist-ipsets/master/';
@@ -44,11 +44,12 @@ const feedOn = f => f.id in bl.over ? bl.over[f.id] : f.key === 'custom' ? true 
 function valid(v) {
   const [a, m] = v.split('/'), t = net.isIP(a);
   if (!t) return false;
-  if (m !== undefined && (!/^\d{1,3}$/.test(m) || +m > (t === 4 ? 32 : 128) || (t === 4 && +m < 8))) return false;
+  // Plages trop larges refusées : IPv4 < /8, IPv6 < /32 (un flux compromis ne doit pas pouvoir bannir Internet).
+  if (m !== undefined && (!/^\d{1,3}$/.test(m) || +m > (t === 4 ? 32 : 128) || +m < (t === 4 ? 8 : 32))) return false;
   if (t === 4) {
     const o = a.split('.').map(Number);
     if (o[0] === 0 || o[0] === 10 || o[0] === 127 || o[0] >= 224 || (o[0] === 172 && o[1] >= 16 && o[1] <= 31) || (o[0] === 192 && o[1] === 168) || (o[0] === 169 && o[1] === 254) || (o[0] === 100 && o[1] >= 64 && o[1] <= 127)) return false;
-  } else if (/^(::1?$|fe80|fc|fd)/i.test(a)) return false;
+  } else if (/^(::1?$|::ffff:|fe[89ab]|fc|fd|ff|2001:db8)/i.test(a)) return false;  // loopback, mappé, link-local, ULA, multicast, documentation
   return true;
 }
 function parseFeed(text, f) {
@@ -65,22 +66,26 @@ function parseFeed(text, f) {
   }
   return out;
 }
-const i4 = a => a.split('.').reduce((x, y) => x * 256 + +y, 0);
-function allowed(v, AL) {
-  const [a, m] = v.split('/');
-  for (const e of AL) {
-    if (e === v) return true;
-    if (net.isIPv4(a)) {
-      const [b, k] = e.split('/');
-      if (net.isIPv4(b)) {
-        const mn = Math.min(m === undefined ? 32 : +m, k === undefined ? 32 : +k), sh = 2 ** (32 - mn);
-        if (Math.floor(i4(a) / sh) === Math.floor(i4(b) / sh)) return true;
-      }
-    }
+/** Allowlists compilées en BlockList (IPv4 + IPv6, adresses et plages). */
+function compileAllow(values) {
+  const bl = new net.BlockList();
+  for (const v of values) {
+    const [a, m] = String(v).split('/'), t = net.isIP(a);
+    if (!t) continue;
+    try { if (m === undefined) bl.addAddress(a, t === 6 ? 'ipv6' : 'ipv4'); else bl.addSubnet(a, +m, t === 6 ? 'ipv6' : 'ipv4'); } catch {}
   }
-  return false;
+  return bl;
 }
-
+/** Vrai si l'IP / la plage importée chevauche une entrée d'allowlist (on ne bannit jamais une IP autorisée). */
+function allowed(v, AL, ALraw) {
+  const [a, m] = v.split('/'), t = net.isIP(a), fam = t === 6 ? 'ipv6' : 'ipv4';
+  if (AL.check(a, fam)) return true;
+  if (m === undefined) return false;
+  // Plage importée : refusée si une entrée d'allowlist tombe dedans.
+  const sub = new net.BlockList();
+  try { sub.addSubnet(a, +m, fam); } catch { return false; }
+  return ALraw.some(e => { const b = String(e).split('/')[0]; return net.isIP(b) === t && sub.check(b, fam); });
+}
 async function pushBatch(ips, f) {
   const now = new Date().toISOString(), sc = 'external/blocklist-import (' + f.name + ')';
   await lapi('/v1/alerts', 'POST', [{
@@ -95,8 +100,8 @@ async function runNow(dry) {
   running = true;
   const t0 = Date.now(), res = { at: t0, dry: !!dry, feeds: {}, pushed: 0, errors: 0, skipped: 0 };
   try {
-    let AL;
-    try { AL = []; for (const l of (await allowlists.getAL(true)).lists) for (const i of l.items) AL.push(i.value); }
+    let AL, ALraw;
+    try { ALraw = []; for (const l of (await allowlists.getAL(true)).lists) for (const i of l.items) ALraw.push(i.value); AL = compileAllow(ALraw); }
     catch (e) { res.exErr = 'Allowlists indisponibles : ' + e.message; res.dur = Date.now() - t0; bl.last = res; saveCfg(); return res; }
     const ex = new Set();
     if (C.LAPI_BOUNCER_KEY) {
@@ -123,7 +128,7 @@ async function runNow(dry) {
         for (const v of vals) {
           if (seen.has(v)) { st.skipped++; continue; }
           seen.add(v);
-          if (ex.has(v) || (imp[v] || 0) > Date.now() + iv || allowed(v, AL)) { st.skipped++; res.skipped++; continue; }
+          if (ex.has(v) || (imp[v] || 0) > Date.now() + iv || allowed(v, AL, ALraw)) { st.skipped++; res.skipped++; continue; }
           if (max && total >= max) break;
           fresh.push(v); total++;
         }
@@ -179,7 +184,7 @@ async function op(b) {
     if (!allFeeds().some(f => f.id === b.id)) throw bad('Flux inconnu', 404);
     bl.over[b.id] = !!b.on;
   } else if (b.op === 'addCustom') {
-    if (!httpUrl(b.url)) throw bad('URL invalide (http(s)://…)');
+    if (!httpUrl(b.url) || isMetadataUrl(b.url)) throw bad('URL invalide (http(s)://…)');
     if (bl.custom.length >= 50) throw bad('50 flux personnalisés maximum');
     const c = b.c === undefined || b.c === '' ? '#' : String(b.c).slice(0, 3);
     bl.custom.push({ id: Math.random().toString(36).slice(2, 7), name: cleanText(b.name, 40) || 'Flux perso', url: String(b.url).trim(), c, f: intIn(b.f, 0, 0, 50) });

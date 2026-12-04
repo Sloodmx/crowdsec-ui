@@ -33,12 +33,12 @@ try {
 } catch (e) { console.error('public/ introuvable :', e.message); }
 /* Version + anti-cache : index.html référence app.js?v=<empreinte>, donc tout nouveau déploiement
    force le navigateur à recharger les scripts et la feuille de style. */
-const VERSION = '2.1.4';
+const VERSION = '2.2.0';
 (() => {
   const idx = STATIC.get('/index.html');
   if (!idx) return;
   let html = idx.body.toString('utf8');
-  for (const f of ['/app.css', '/i18n.js', '/app.js']) { const a = STATIC.get(f); if (a) html = html.split(`"${f}"`).join(`"${f}?v=${a.etag.slice(1, 9)}"`); }
+  for (const f of ['/app.css', '/i18n.js', '/app.js', '/d3.min.js', '/topo.js']) { const a = STATIC.get(f); if (a) html = html.split(`"${f}"`).join(`"${f}?v=${a.etag.slice(1, 9)}"`); }
   html = html.replace('</head>', `<meta name="app-version" content="${VERSION}">\n</head>`);
   const body = Buffer.from(html);
   STATIC.set('/index.html', { ...idx, body, gz: zlib.gzipSync(body), etag: '"' + crypto.createHash('sha1').update(body).digest('hex').slice(0, 16) + '"' });
@@ -48,9 +48,11 @@ const SEC_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
   'Referrer-Policy': 'no-referrer',
-  'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=(), usb=()',
+  'Cross-Origin-Opener-Policy': 'same-origin',
+  'Cross-Origin-Resource-Policy': 'same-origin',
 };
-const CSP = "default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://flagcdn.com; connect-src 'self' https://cdn.jsdelivr.net https://unpkg.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+const CSP = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://flagcdn.com; connect-src 'self' https://cdn.jsdelivr.net https://unpkg.com; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
 
 /** Réponse JSON, compressée en gzip si le client l'accepte et que le corps dépasse 2 Ko. */
 const send = (res, c, o, req) => {
@@ -90,12 +92,52 @@ function authenticate(req) {
   return null;
 }
 
-/* Limitation des échecs d'authentification : 20 échecs / 10 min par IP => 429 */
+/* ---------- IP client ----------
+ * Par défaut : adresse TCP. Avec TRUST_PROXY=true (UI derrière un reverse proxy), dernière entrée de
+ * X-Forwarded-For, c.-à-d. celle ajoutée par le proxy de confiance : un client ne peut pas l'usurper.
+ */
+const normIp = ip => String(ip || '').replace(/^::ffff:/i, '');
+function clientIp(req) {
+  if (C.TRUST_PROXY) {
+    const xff = String(req.headers['x-forwarded-for'] || '').split(',').map(s => s.trim()).filter(Boolean);
+    if (xff.length && require('net').isIP(normIp(xff[xff.length - 1]))) return normIp(xff[xff.length - 1]);
+  }
+  return normIp(req.socket.remoteAddress) || '?';
+}
+
+/* Limitation des échecs d'authentification : 20 échecs / 10 min par IP => 429.
+ * Table plafonnée (10 000 IP) pour qu'un attaquant aux adresses multiples ne puisse pas épuiser la mémoire. */
 const fails = new Map();
-const clientIp = req => req.socket.remoteAddress || '?';
-function tooMany(ip) { const f = fails.get(ip); return f && f.n >= 20 && Date.now() - f.t < 600000; }
-function failed(ip) { const f = fails.get(ip); if (!f || Date.now() - f.t > 600000) fails.set(ip, { n: 1, t: Date.now() }); else f.n++; }
-setInterval(() => { const now = Date.now(); for (const [k, v] of fails) if (now - v.t > 600000) fails.delete(k); }, 600000).unref();
+const FAIL_MAX = 20, FAIL_WINDOW = 600000, FAIL_TABLE_MAX = 10000;
+function tooMany(ip) { const f = fails.get(ip); return f && f.n >= FAIL_MAX && Date.now() - f.t < FAIL_WINDOW; }
+function failed(ip) {
+  const f = fails.get(ip);
+  if (!f || Date.now() - f.t > FAIL_WINDOW) {
+    if (fails.size >= FAIL_TABLE_MAX) fails.delete(fails.keys().next().value);
+    fails.set(ip, { n: 1, t: Date.now() });
+    audit('AUTH FAIL', { from: ip });
+  } else if (++f.n === FAIL_MAX) audit('AUTH LOCKOUT', { from: ip, minutes: FAIL_WINDOW / 60000 });
+}
+setInterval(() => { const now = Date.now(); for (const [k, v] of fails) if (now - v.t > FAIL_WINDOW) fails.delete(k); }, 600000).unref();
+
+/* Protection DNS rebinding (optionnelle) : seuls les noms d'hôte listés dans ALLOWED_HOSTS sont acceptés. */
+function hostAllowed(req) {
+  if (!C.ALLOWED_HOSTS.length) return true;
+  const host = String(req.headers.host || '').toLowerCase().replace(/:\d+$/, '').replace(/^\[|\]$/g, '');
+  return C.ALLOWED_HOSTS.includes(host);
+}
+
+/* ---------- Avertissements de configuration ---------- */
+const WEAK = /^(change[-_ ]?moi|change[-_ ]?me|changeme|admin|password|passw0rd|123456|crowdsec|secret)/i;
+function configWarnings() {
+  const w = [];
+  if (!C.AUTH_USER) w.push('AUTH_USER is empty: the UI is reachable WITHOUT authentication. Set AUTH_USER and AUTH_PASS.');
+  if (C.AUTH_USER && (C.AUTH_PASS.length < 12 || WEAK.test(C.AUTH_PASS))) w.push('AUTH_PASS is short or a default value: use at least 12 random characters.');
+  if (C.READONLY_PASS && (C.READONLY_PASS.length < 12 || WEAK.test(C.READONLY_PASS))) w.push('READONLY_PASS is short or a default value.');
+  if (WEAK.test(C.MACHINE_PASSWORD)) w.push('MACHINE_PASSWORD looks like a default value: regenerate the machine with a random password.');
+  if (!C.AUTH_USER && !C.ALLOWED_HOSTS.length) w.push('Without authentication, set ALLOWED_HOSTS to block DNS-rebinding attacks.');
+  return w;
+}
 
 /* ---------- Santé multi-composants ---------- */
 async function health(ro) {
@@ -117,7 +159,7 @@ const routes = [
   ['GET', '/api/health', c => health(c.ro)],
   ['GET', '/api/data', c => lapi.getData(Math.min(Math.max(+c.q.get('hours') || 48, 1), 720), c.q.get('ext') === '1')],
   ['GET', '/api/config', async c => ({ map: { server: await geo.serverLocation(c.q.has('refresh')) } })],
-  ['POST', '/api/ban', async c => { const r = await lapi.ban(await c.body()); c.audit(r); return { ok: 1, ...r }; }, true],
+  ['POST', '/api/ban', async c => { const r = await lapi.ban(await c.body(), c.ip); c.audit(r); return { ok: 1, ...r }; }, true],
   ['DELETE', '/api/unban', async c => { const ip = String(c.q.get('ip') || '').trim(); await lapi.unbanValue(ip); c.audit({ ip }); return { ok: 1 }; }, true],
   ['DELETE', /^\/api\/decision\/(\d+)$/, async c => { await lapi.deleteDecision(c.m[1]); c.audit({ id: c.m[1] }); return { ok: 1 }; }, true],
   ['GET', '/api/ipinfo', c => lapi.ipInfo(c.q.get('ip'))],
@@ -152,18 +194,20 @@ function match(method, pathname) {
   return pathHit ? 'method' : null;
 }
 
-http.createServer(async (req, res) => {
+const server = http.createServer(async (req, res) => {
   const ip = clientIp(req);
   try {
+    if (!hostAllowed(req)) { res.writeHead(421, { ...SEC_HEADERS, 'Content-Type': 'text/plain' }); return res.end('Misdirected request'); }
     if (C.AUTH_USER && !C.AUTH_PASS) return send(res, 503, { error: 'AUTH_PASS manquant' });
     if (tooMany(ip)) { res.writeHead(429, { ...SEC_HEADERS, 'Retry-After': '600' }); return res.end(); }
     const who = authenticate(req);
     if (!who) {
       if (req.headers.authorization) failed(ip);
-      res.writeHead(401, { ...SEC_HEADERS, 'WWW-Authenticate': 'Basic realm="crowdsec-ui", charset="UTF-8"' });
+      res.writeHead(401, { ...SEC_HEADERS, 'Cache-Control': 'no-store', 'WWW-Authenticate': 'Basic realm="crowdsec-ui", charset="UTF-8"' });
       return res.end();
     }
     const ro = who.role === 'ro';
+    if (C.TRUST_PROXY && req.headers['x-forwarded-proto'] === 'https') res.setHeader('Strict-Transport-Security', 'max-age=31536000');
     const u = new URL(req.url, 'http://x');
 
     if (u.pathname.startsWith('/api/')) {
@@ -177,7 +221,7 @@ http.createServer(async (req, res) => {
       }
       let parsed;
       const ctx = {
-        q: u.searchParams, m: r.m, ro,
+        q: u.searchParams, m: r.m, ro, ip,
         body: async () => (parsed ??= await readBody(req)),
         audit: (d = {}) => audit(req.method + ' ' + u.pathname, { user: who.user, from: ip, ...d }),
       };
@@ -197,8 +241,15 @@ http.createServer(async (req, res) => {
     const internal = !e.status && (e instanceof TypeError || e instanceof ReferenceError || e instanceof SyntaxError) && !e.cause;
     send(res, status, { error: internal ? 'Erreur interne (voir les logs du conteneur)' : redact(e.message) });
   }
-}).listen(C.PORT, () => {
+});
+// Timeouts contre les connexions lentes (slowloris) et limite d'en-têtes.
+server.headersTimeout = 20000;
+server.requestTimeout = 60000;
+server.keepAliveTimeout = 5000;
+server.maxHeadersCount = 100;
+server.listen(C.PORT, () => {
   console.log('crowdsec-ui v' + VERSION + ' sur :' + C.PORT + (C.RO ? ' (lecture seule)' : ''));
+  for (const w of configWarnings()) console.warn('SECURITY WARNING: ' + w);
   setTimeout(async () => {
     try { await lapi.login(); console.log('LAPI OK : ' + C.LAPI_URL + ' (machine ' + C.MACHINE_ID + ')'); }
     catch (e) { console.error('LAPI KO : ' + e.message); }
