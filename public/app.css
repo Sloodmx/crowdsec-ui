@@ -629,3 +629,6 @@ td .row-link.ip{color:var(--accent-tx)}
 .login-foot select{height:30px;font-size:12px;background-color:transparent}
 .login-secure{display:inline-flex;align-items:center;gap:6px}
 .login-secure svg{width:14px;height:14px;color:var(--success-tx)}
+/* Intégration v3 : le fil d'Ariane rétrécit (ellipsis) pour que la barre du haut ne déborde jamais sur mobile. */
+@media(max-width:640px){.crumb{flex:0 1 auto;min-width:0;overflow:hidden}.crumb-page{min-width:0}}
+@media(max-width:420px){.topbar{gap:6px}.topbar-actions .icon-btn{width:32px}}

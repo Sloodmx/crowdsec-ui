@@ -204,9 +204,22 @@ const hubPill = s => { const [c, l] = HUB_ST[s] || ['off', s || 'inconnu']; retu
    ===================================================================== */
 const LD = {};   // loaders du module (référencés aussi par app.js)
 const slot = '<div class="eg-reload-slot"></div><div class="eg-sr" aria-live="polite" data-live></div>';
+/* Description affichée sous le titre de chaque page (en-tête commun de l'application). */
+const DESC = {
+  eng: 'Vos log processors (machines) et composants de remédiation (bouncers) : état, versions et gestion.',
+  hub: 'Collections, parsers, scénarios et règles AppSec : installer, mettre à jour ou retirer.',
+  scn: 'Les scénarios de détection, leurs alertes et leur mode simulation.',
+  sim: 'Mode simulation global ou par scénario, et données partagées avec la Console CrowdSec.',
+};
+Object.assign(I18N.EN, {
+  [DESC.eng]: 'Your log processors (machines) and remediation components (bouncers): status, versions and management.',
+  [DESC.hub]: 'Collections, parsers, scenarios and AppSec rules: install, upgrade or remove.',
+  [DESC.scn]: 'Detection scenarios, their alerts and their simulation mode.',
+  [DESC.sim]: 'Global or per-scenario simulation mode, and data shared with the CrowdSec Console.',
+});
 function view(id, title, icon, extra) {
   LD[id] = extra.loader;
-  const sec = C.registerView({ id, title, icon, html: slot + `<div class="eg-root" data-root="${id}"></div>`, ...extra });
+  const sec = C.registerView({ id, title, icon, desc: DESC[id], html: slot + `<div class="eg-root" data-root="${id}"></div>`, ...extra });
   sec.classList.add('eg-view');
   return sec;
 }
