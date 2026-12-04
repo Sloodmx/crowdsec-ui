@@ -22,8 +22,14 @@ const FEEDS = [['IPsum', GH + 'stamparm/ipsum/master/levels/3.txt', 'ipsum'], ['
   ['Data-Shield IPv4', GH + 'duggytuxy/Data-Shield_IPv4_Blocklist/main/prod_data-shield_ipv4_blocklist.txt', 'data_shield'],
   ['Avastel proxy bot IPs', GH + 'antoinevastel/avastel-bot-ips-lists/master/avastel-proxy-bot-ips-blocklist-8days.txt', 'avastel', { s: ';', av: 1 }],
   ['VXVault', FH + 'vxvault.ipset', 'vxvault'], ['IPsum level4', GH + 'stamparm/ipsum/master/levels/4.txt', 'ipsum'], ['Firehol level3', FH + 'firehol_level3.netset', 'firehol_level3'],
-  ['Maltrail scanners', GH + 'stamparm/maltrail/master/data/mass_scanner.txt', 'scanners'], ['Sentinel', 'https://view.sentinel.turris.cz/greylist-data/greylist-latest.csv', 'sentinel', { s: ',' }]];
-const EMB = ['spamhaus', 'abuse_ch', 'emerging_threats', 'ipsum'], SRVOFF = ['firehol_level3', 'vxvault', 'tor'], OPT = ['data_shield', 'avastel'];
+  ['Maltrail scanners', GH + 'stamparm/maltrail/master/data/mass_scanner.txt', 'scanners'], ['Sentinel', 'https://view.sentinel.turris.cz/greylist-data/greylist-latest.csv', 'sentinel', { s: ',' }],
+  // v3.4 : flux ajoutés (vérifiés en décembre 2026)
+  ['Spamhaus DROP IPv6', 'https://www.spamhaus.org/drop/dropv6.txt', 'spamhaus', { c: ';' }],
+  ['Blocklist.de strong IPs', BD + 'strongips.txt', 'blocklist_de'], ['Blocklist.de brute-force logins', BD + 'bruteforcelogin.txt', 'blocklist_de'], ['Blocklist.de bots', BD + 'bots.txt', 'blocklist_de'],
+  ['C2 Intel Feeds (Cobalt Strike)', GH + 'drb-ra/C2IntelFeeds/master/feeds/IPC2s-30day.csv', 'c2_intel', { s: ',' }],
+  ['HaGeZi Threat Intelligence IPs', GH + 'hagezi/dns-blocklists/main/ips/tif.txt', 'hagezi_tif'],
+  ['Romain Marcoux malicious IPs', GH + 'romainmarcoux/malicious-ip/main/full-40k.txt', 'romainmarcoux']];
+const EMB = ['spamhaus', 'abuse_ch', 'emerging_threats', 'ipsum'], SRVOFF = ['firehol_level3', 'vxvault', 'tor'], OPT = ['data_shield', 'avastel', 'hagezi_tif', 'romainmarcoux'];
 const PRESETS = ['embedded', 'server', 'max'];
 const defOn = (k, p) => OPT.includes(k) ? false : p === 'embedded' ? EMB.includes(k) : p === 'server' ? !SRVOFF.includes(k) : true;
 
