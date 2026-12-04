@@ -45,6 +45,18 @@ v2.3.0 replaces the browser's HTTP Basic pop-up with a real sign-in page:
 - `LOGIN`, `LOGOUT`, `AUTH FAIL` and `AUTH LOCKOUT` events are written to the audit log.
 - HTTP Basic remains accepted for scripts, but the server never sends `WWW-Authenticate`, so the browser pop-up no longer appears.
 
+## Security Engine management (v3.0.0)
+
+v3 adds pages that run `cscli` inside the CrowdSec container: machines, bouncers, Hub, simulation and console options. They are the most powerful actions in the UI, so:
+
+- Every one of them is a write route: admin role only, `X-Requested-With` header required, recorded in the audit log.
+- Inputs are whitelisted: operation names, hub types, console options, and machine, bouncer and hub item names (strict patterns, no value may start with `-`). Arguments are passed to the Docker API as an array, never through a shell, and mutating calls are serialized with a lock.
+- The UI refuses to delete its own machine (`MACHINE_ID`).
+- A new bouncer's API key is returned only in the response to the request that created it and shown once. It is never written to the audit log or to the server logs.
+- Hub YAML is read from the container through the Docker archive API, only for `.yaml` / `.yml` files under `/etc/crowdsec/` with no `..`, and is capped at 64 KB.
+- Read-only users can trigger `cscli` reads, so at most 3 `cscli` processes run at once, and machine, bouncer, simulation and console reads are cached for 5 seconds.
+- Saved-view options are limited to a flat object of at most 20 keys (no `__proto__`), with short string, number or boolean values. There are at most 50 saved views per page.
+
 ### Already in place before this audit
 
 - Strict HTTP Basic parsing, constant-time credential comparison (SHA-256 + `timingSafeEqual`), and a lockout after 20 failures in 10 minutes.
@@ -71,5 +83,5 @@ v2.3.0 replaces the browser's HTTP Basic pop-up with a real sign-in page:
 3. Keep the UI on your LAN or VPN. If you expose it, put it behind a TLS reverse proxy, set `TRUST_PROXY=true` and `ALLOWED_HOSTS`, and add an extra layer such as SSO, mTLS or an IP allowlist on the proxy.
 4. Keep `read_only`, `no-new-privileges` and `cap_drop: ALL` from the provided `docker-compose.yml`.
 5. Set `AUDIT_FILE=/data/audit.log` and review it, including `AUTH FAIL` and `AUTH LOCKOUT` entries.
-6. Remove the Docker socket mount if you do not edit allowlists from the UI.
+6. The Docker socket is needed for allowlist editing and for the Security Engines, Hub, Scenarios and Simulation & Console pages. If you use none of them, remove the mount: the rest of the UI keeps working.
 7. Watch the container logs for `SECURITY WARNING` lines at startup.
