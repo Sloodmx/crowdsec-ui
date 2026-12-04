@@ -65,7 +65,7 @@ These pages need the Docker socket: they run `cscli` inside the CrowdSec contain
 - **Dynamic DNS:** add a domain name; its A and AAAA records are re-resolved on a schedule and the allowlist is kept in sync.
 
 ### Automation
-- **Blocklist import:** 29 built-in public feeds (Spamhaus DROP, Firehol, IPsum, Blocklist.de, AbuseIPDB, Emerging Threats…) plus custom feeds.
+- **Blocklist import:** 36 built-in public feeds (Spamhaus DROP IPv4 and IPv6, Firehol, IPsum, Blocklist.de, AbuseIPDB, Emerging Threats, C2 Intel Feeds, HaGeZi Threat Intelligence…) plus custom feeds. The large aggregated lists (Data-Shield, Avastel, HaGeZi TIF, Romain Marcoux) are off by default.
   - Feeds are de-duplicated, allowlists are respected, and a dry-run mode is available.
   - Live progress, plus per-feed status: last run, IPs read, new, skipped, pushed, full error message.
 - **Notifications:**

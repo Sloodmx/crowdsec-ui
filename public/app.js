@@ -1253,9 +1253,10 @@ const cssVar = n => getComputedStyle(document.documentElement).getPropertyValue(
  * Les seuils sont calculés par quantiles sur le nombre d'alertes par pays : chaque palier regroupe
  * une part comparable des pays touchés, donc les écarts restent visibles même si un pays domine.
  */
+/* Du rouge clair (peu d'alertes) au rouge très foncé (le plus d'alertes), sans jamais tirer vers le blanc. */
 const RAMP = {
-  dark: ['#5a1f26', '#8a1f28', '#b8232b', '#e0332f', '#ff6a5a', '#ffb8aa'],
-  light: ['#fde4e1', '#f9b4ab', '#f27b6e', '#dc3b32', '#a71d1d', '#5e0b0b'],
+  dark: ['#ff8a80', '#f45b50', '#dd342c', '#b81f1f', '#8c1418', '#5f0a10'],
+  light: ['#f7a198', '#ef6a5f', '#d93a31', '#b42222', '#881517', '#5a0a0d'],
 };
 function mapScale() {
   const ramp = RAMP[document.documentElement.dataset.th === 'light' ? 'light' : 'dark'];
@@ -1265,7 +1266,8 @@ function mapScale() {
   const qs = [];
   for (let k = 1; k < ramp.length; k++) qs.push(d3.quantileSorted(vals, k / ramp.length));
   const th = [...new Set(qs.map(Math.round))].filter(v => v > vals[0] && v <= vals[vals.length - 1]);
-  const colors = ramp.slice(ramp.length - th.length - 1);   // utilise les paliers les plus contrastés quand il y a peu de seuils
+  // Peu de seuils : paliers répartis sur toute la rampe (du plus clair au plus foncé) pour garder le contraste.
+  const k = th.length + 1, colors = k === 1 ? [ramp[3]] : Array.from({ length: k }, (_, i) => ramp[Math.round(i * (ramp.length - 1) / (k - 1))]);
   const color = n => colors[d3.bisectRight(th, n)];
   const bounds = [vals[0], ...th];
   const steps = colors.map((c, i) => ({ c, from: bounds[i], to: i < th.length ? th[i] - 1 : vals[vals.length - 1] }));
@@ -1671,6 +1673,8 @@ LOADERS.mt = { ttl: 15000, fetch: () => api('GET', '/api/metrics'),
     renderMT();
   } };
 $('#mts').onchange = () => renderMT();
+const MTX = new Set();                   // tableaux de métriques dépliés
+document.addEventListener('click', e => { const b = e.target.closest('[data-mtx]'); if (!b) return; const k = b.dataset.mtx; if (MTX.has(k)) MTX.delete(k); else MTX.add(k); renderMT(); });
 function renderMT() {
   const MT = LOADERS.mt.data; if (!MT?.sources) return;
   if (!MT.sources.length) { $('#mtc').innerHTML = `<div class="c empty">${t('Aucune source. Définis METRICS_URLS dans docker-compose.yml.')}</div>`; return; }
@@ -1678,7 +1682,26 @@ function renderMT() {
   const byN = {}; for (const r of rows) (byN[r.n] ??= []).push(r);
   const by = (n, ks) => { const m = {}; (byN[n] || []).forEach(r => { const k = ks.map(q => (q === 'src' ? r.src : (r.l[q] || ''))).join('\u0001'); m[k] = (m[k] || 0) + r.v; }); return Object.entries(m).map(([k, v]) => [...k.split('\u0001'), v]); };
   const sum = n => (byN[n] || []).reduce((a, r) => a + r.v, 0), ix = (n, ks) => Object.fromEntries(by(n, ks).map(a => [a.slice(0, -1).join('|'), a[a.length - 1]]));
-  const tb = (title, hd, r) => `<div class="c"><h3>${t(title)}</h3><div class="tw"><table><tr>${hd.map(h => `<th>${t(h)}</th>`).join('')}</tr>${r.slice(0, 20).map(x => `<tr>${x.map(c => `<td${typeof c === 'number' ? ' class="n"' : ''}>${typeof c === 'number' ? fmt(c) : esc(c)}</td>`).join('')}</tr>`).join('') || `<tr class="empty-row"><td colspan="${hd.length}">${t('Aucune donnée')}</td></tr>`}</table></div></div>`;
+  const cell = c => `<td${typeof c === 'number' ? ' class="n"' : ''}>${typeof c === 'number' ? fmt(c) : esc(c)}</td>`;
+  /* Tableau : en vue combinée, les lignes sont regroupées par serveur (chacun garde ses lignes, au lieu d'un
+     top 20 global où le serveur le plus bavard masquait les autres). 10 lignes par serveur, « Tout afficher » pour le reste. */
+  const tb = (title, hd, r) => {
+    const empty = `<tr class="empty-row"><td colspan="${hd.length}">${t('Aucune donnée')}</td></tr>`;
+    const head = `<tr>${hd.map(h => `<th>${t(h)}</th>`).join('')}</tr>`;
+    if (sel || hd[0] !== 'Source') {
+      const key = title + '|' + (sel || '*'), all = MTX.has(key), more = r.length - 20;
+      return `<div class="c"><h3>${t(title)}</h3><div class="tw"><table>${head}${(all ? r : r.slice(0, 20)).map(x => `<tr>${x.map(cell).join('')}</tr>`).join('') || empty}</table></div>${more > 0 ? `<button class="xs mt-more" data-mtx="${esc(key)}">${all ? t('Réduire') : t('Tout afficher') + ` (+${fmt(more)})`}</button>` : ''}</div>`;
+    }
+    const G = new Map(); for (const x of r) { const g = G.get(x[0]) || []; g.push(x); G.set(x[0], g); }
+    const tot = g => g.reduce((s, x) => s + (typeof x[x.length - 1] === 'number' ? x[x.length - 1] : 0), 0);
+    const groups = [...G.entries()].sort((a, b) => tot(b[1]) - tot(a[1]));
+    const body = groups.map(([src, g]) => {
+      const key = title + '|' + src, all = MTX.has(key), more = g.length - 10;
+      return `<tr class="mt-grp"><td colspan="${hd.length}"><span class="badge ok">${esc(src)}</span> <span class="tx-muted">${fmt(g.length)} ${t('lignes')}</span>${more > 0 ? ` <button class="xs mt-more" data-mtx="${esc(key)}">${all ? t('Réduire') : t('Tout afficher') + ` (+${fmt(more)})`}</button>` : ''}</td></tr>`
+        + (all ? g : g.slice(0, 10)).map(x => `<tr>${x.map(cell).join('')}</tr>`).join('');
+    }).join('');
+    return `<div class="c"><h3>${t(title)}${groups.length > 1 ? ` <span class="tx-muted mt-nsrc">· ${fmt(groups.length)} ${t('serveurs')}</span>` : ''}</h3><div class="tw"><table>${head}${body || empty}</table></div></div>`;
+  };
   const ok = sum('cs_parser_hits_ok_total'), ko = sum('cs_parser_hits_ko_total');
   const kp = [['Décisions actives', sum('cs_active_decisions')], ['Alertes', sum('cs_alerts')], ['Appels API LAPI', sum('cs_lapi_route_requests_total')], ['Hits whitelist', sum('cs_node_wl_hits_total')], ['Événements lus', sum('cs_parser_hits_total')], ['Parsés avec succès', (ok + ko ? ok / (ok + ko) * 100 : 0).toFixed(1) + ' %']];
   const ver = MT.sources.map(s => s.error ? `<span class="badge err">${esc(s.name)}</span> <span class="tx-danger">${esc(s.error)}</span>` : `<span class="badge ok">${esc(s.name)}</span> <span class="tx-muted">${esc((s.samples.find(x => x.n === 'cs_info') || { l: {} }).l.version || 'OK')}</span>`).join(' &nbsp; ');
