@@ -33,14 +33,18 @@ A lightweight, self-hosted web dashboard for [CrowdSec](https://www.crowdsec.net
 - **Shareable links:** the current filters are kept in the URL (e.g. `#alr?q=country%3DUS&g=1`), so a copied link opens the same view, even after signing in.
 
 ### Monitoring
-- **Dashboard:** KPIs (alerts, unique IPs, countries, scenarios, active bans, coverage, events), an alerts-over-time chart with hover tooltips, and top rankings (scenarios, categories, countries, banned countries, AS / hosting providers, IPs, ban type and origin, hour of day).
+- **Dashboard:** KPIs (alerts, unique IPs, countries, scenarios, active bans, coverage, events), a Console-style activity chart (tabs for alerts, prevented attacks, unique IPs and events with their totals; bars stacked by attack category, hourly or daily, with a legend showing each category's total and share), and top rankings (scenarios, targets, categories, countries, banned countries, AS / hosting providers, IPs, ban type and origin, hour of day).
 - **Click to filter:** click a country, scenario, IP, AS or category on the dashboard to open the matching Alerts or Decisions view, already filtered.
-- **World map** (vector, no tiles, no API key):
-  - countries shaded red by attack volume;
-  - a **timeline** under the map: each alert draws an arc from its source to your server at the moment it happened, then fades out. In *Live* mode new attacks appear as they arrive; press play to replay the selected period (15 s to 2 min), or drag the cursor over the activity histogram. Countries fill up as the replay advances. The trail length (how long an arc stays visible) is adjustable;
+- **Attack map** (vector, no tiles, no API key), laid out like the CrowdSec Console attack map:
+  - *Replay* mode draws an arc from each alert's source to your server at the moment it happened; *Volume* mode shows bubbles sized by the number of alerts per country. Countries are shaded red by attack volume;
+  - overlay panels for top scenarios, malevolent IPs and top attack origins, plus alert / unique IP / scenario / country counters, all accumulated up to the timeline cursor;
+  - a **timeline**: *Live* mode shows new attacks as they arrive; press play to replay the selected period at 0.5x to 4x, or drag the cursor over the activity histogram. Period chips (1H to 7D), adjustable arc trail, fullscreen and copy-link buttons;
   - hover an arc for details (IP, country, AS, scenario, category, alert and decision counts, last seen), or click it to pin the details with *Inspect* and *Ban* actions;
   - a table of attacks for the selected time window under the map, filterable by clicking a country.
-- **Alerts:** a *Visualizer* panel with facets (source IP, source AS, country, scenario, machine, origin): one click includes a value, `−` excludes it. A query language is also available (`scenario:ssh AND country:CN OR as:ovh`), plus time-range chips, removable active-filter chips, group by IP, column sorting, pagination, and CSV / JSON export.
+- **Alerts:** a *Visualizer* panel with facets (source IP, source AS, country, scenario, target, service, machine, origin): one click includes a value, `−` excludes it. A query language is also available (`scenario:ssh AND country:CN OR as:ovh`, `target=example.com`, `status=404 AND uri:.env`, `date>=2026-12-01`), plus time-range chips, removable active-filter chips, group by IP, column sorting, pagination, and CSV / JSON export.
+  - **Targets and request details:** each alert shows the attacked domain (`target_fqdn` / `target_host` from the alert context or the events, otherwise the service), and optionally the URI, user-agent, HTTP method and status, service, type (logs or WAF), event count, machine and origin. Pick the columns in the *Columns* menu; the choice is kept per browser.
+  - **Bulk actions:** select alerts and delete them (with their decisions) in one go; ban an IP or delete an alert straight from its row.
+  - **Alert details:** scenario (with a link to the Hub), location, IP / range with a CrowdSec CTI link and AS, target, machine, the decisions taken with their status, the alert context, and an events table (timestamp, domain, method, path, status, user-agent…).
 - **Decisions:** facets (type, origin, scenario, country, AS), ban date, human-readable remaining time, sorting, de-duplication, pagination, and CSV / JSON export.
 - **Statistics:** daily history (7, 30 or 90 days) with comparison to the previous period, repeat offenders, and machines that went silent.
 - **Metrics:** Prometheus metrics aggregated from several CrowdSec instances (parsers, buckets, LAPI latency, bouncers, machines).

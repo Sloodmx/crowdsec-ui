@@ -108,6 +108,38 @@ async function lapiAlerts(params) {
   });
 }
 
+/*
+ * Contexte d'une alerte : cible (domaine), URI, user-agent, verbe, statut HTTP, service…
+ * Sources : le contexte d'alerte (`meta` de l'alerte, valeurs encodées en tableau JSON, CrowdSec ≥ 1.5)
+ * puis les métadonnées des événements. Valeurs courtes uniquement (le cache reste léger).
+ */
+const CTX_KEYS = {
+  tg: ['target_fqdn', 'target_host', 'host'], uri: ['target_uri', 'http_path', 'uri', 'request'], ua: ['user_agent', 'http_user_agent'],
+  vb: ['method', 'http_verb', 'verb'], st: ['status', 'http_status'], svc: ['service'], lt: ['log_type'], usr: ['target_user', 'user'],
+};
+const KEY2F = new Map(Object.entries(CTX_KEYS).flatMap(([f, ks]) => ks.map(k => [k, f])));
+const clip = v => String(v).slice(0, 200);
+function ctxValues(v) {
+  if (v == null || v === '') return [];
+  if (typeof v === 'string' && v[0] === '[') { try { const a = JSON.parse(v); if (Array.isArray(a)) return a.filter(x => x != null && x !== '').map(clip); } catch {} }
+  return [clip(v)];
+}
+function alertCtx(x) {
+  const acc = {};
+  const add = (key, v) => { const f = KEY2F.get(String(key).toLowerCase()); if (!f) return; const m = acc[f] || (acc[f] = new Map()); for (const s of ctxValues(v)) m.set(s, (m.get(s) || 0) + 1); };
+  for (const m of x.meta || []) add(m.key, m.value);
+  for (const e of (x.events || []).slice(0, 100)) for (const m of e.meta || []) add(m.key, m.value);
+  const top = f => [...(acc[f]?.entries() || [])].sort((a, b) => b[1] - a[1]).map(([v]) => v);
+  const out = {};
+  for (const f of Object.keys(CTX_KEYS)) { const l = top(f); if (!l.length) continue; out[f] = l[0]; if (l.length > 1 && (f === 'tg' || f === 'uri')) out[f + 's'] = l.slice(0, 8); }
+  // Cible : domaine visé, sinon service (ssh, http…), sinon déduite du nom du scénario (« http-probing » -> http).
+  if (!out.tg) { const sc = String(x.scenario || '').split('/')[1] || ''; out.tg = out.svc || (/^[a-z0-9]+-/i.test(sc) ? sc.split('-')[0] : ''); if (out.tg) out.tgi = 1; }
+  // Type : WAF (AppSec / virtual patching) ou journaux.
+  out.kd = /appsec|vpatch|waf/i.test(x.scenario || '') || /appsec/i.test(out.lt || '') ? 'waf' : 'log';
+  out.evn = (x.events || []).length;
+  return out;
+}
+
 const isExternal = x => alertKind(x) === 'ext';
 const MAX_DECISIONS = 50000;
 /*
@@ -137,6 +169,7 @@ function build(ar, dr, ext) {
       m: x.machine_id, msg: x.message, sim: x.simulated, org: (x.decisions || [])[0]?.origin, id: x.id, at: x.created_at || x.start_at,
       scenario: x.scenario, n: x.events_count, ip: x.source?.ip || x.source?.value, cn: x.source?.cn, as: x.source?.as_name,
       lat: x.source?.latitude, lon: x.source?.longitude, dec: (x.decisions || []).length, ext: k === 'ext' ? 1 : 0,
+      rg: x.source?.range || '', ...alertCtx(x),
     });
   }
   const decisions = [];
@@ -242,7 +275,13 @@ async function deleteAlert(id) { await lapi('/v1/alerts/' + encodeURIComponent(i
 
 async function getAlert(id) {
   const a = [].concat(await lapi('/v1/alerts/' + encodeURIComponent(id)))[0] || {};
-  return { id: a.id, scenario: a.scenario, message: a.message, machine: a.machine_id, at: a.created_at || a.start_at, simulated: a.simulated, source: a.source, events: (a.events || []).slice(0, 50), decisions: a.decisions };
+  return {
+    id: a.id, scenario: a.scenario, scenario_version: a.scenario_version, message: a.message, machine: a.machine_id, at: a.created_at || a.start_at,
+    start_at: a.start_at, stop_at: a.stop_at, events_count: a.events_count, capacity: a.capacity, leakspeed: a.leakspeed, remediation: a.remediation,
+    simulated: a.simulated, source: a.source, ctx: alertCtx(a),
+    meta: (a.meta || []).map(m => ({ key: m.key, values: ctxValues(m.value) })),
+    events: (a.events || []).slice(0, 100), eventsTotal: (a.events || []).length, decisions: (a.decisions || []).slice(0, 200), decisionsTotal: (a.decisions || []).length,
+  };
 }
 
 /** Vrai si la décision `v` (IP ou CIDR) couvre l'IP / la plage demandée `q`. IPv4 et IPv6. */

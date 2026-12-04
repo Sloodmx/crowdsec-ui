@@ -99,30 +99,56 @@
         <div class="c kpi sk"><div class="sk-box"></div><div><div class="sk-line"></div><div class="sk-line lg"></div></div></div>
         <div class="c kpi sk"><div class="sk-box"></div><div><div class="sk-line"></div><div class="sk-line lg"></div></div></div>
       </div>
-      <div class="c">
-        <div class="card-head"><h3><span data-ico="metrics"></span> Alertes dans le temps</h3><span class="legend-dot ml-auto">Alertes</span></div>
-        <div id="ts" class="chart-wrap"></div>
+      <div class="c flush act-card" aria-label="Alertes dans le temps">
+        <div class="act-tabs" id="tsTabs" role="tablist" aria-label="Métrique"></div>
+        <div id="ts" class="act-body"></div>
+        <div id="tsLeg" class="act-legend"></div>
       </div>
       <div class="grid g2" id="tops"></div>
     </section>
 
     <!-- ======================= CARTE ======================= -->
     <section id="map" class="stack hide">
-      <div class="c flush">
+      <div class="c flush cmap" id="mapCard">
         <div class="map-head">
-          <h3><span data-ico="map"></span> Carte mondiale</h3>
+          <h3><span data-ico="map"></span> Carte des attaques</h3>
           <div class="ml-auto toolbar" style="align-items:center">
             <label class="check"><input type="checkbox" id="arcInfo" checked> Infos au survol des arcs</label>
-            <select id="mapRange" aria-label="Période"><option value="0">Période</option><option value="1">1 h</option><option value="6">6 h</option><option value="24">24 h</option><option value="168">7 j</option></select>
+            <select id="mapRange" class="sr-only" tabindex="-1" aria-hidden="true"><option value="0">Période</option><option value="1">1 h</option><option value="6">6 h</option><option value="24">24 h</option><option value="48">48 h</option><option value="168">7 j</option></select>
           </div>
         </div>
-        <div id="lm"></div>
+        <div class="cmap-stage" id="mapStage">
+          <div id="lm"></div>
+          <div class="cmap-top">
+            <div class="cmap-mode" role="group" aria-label="Mode de la carte"><button type="button" data-mmode="arcs" aria-pressed="true"><i aria-hidden="true"></i> Replay</button><button type="button" data-mmode="volume" aria-pressed="false">Volume</button></div>
+            <span id="tlTime" class="cmap-pill" aria-live="off"></span>
+          </div>
+          <div class="cmap-side cmap-left">
+            <div class="cmap-panel"><div class="cmap-ph"><span class="cmap-ic" data-ico="layers" aria-hidden="true"></span>Top scénarios</div><div class="cmap-pb" id="mpSc"></div></div>
+            <div class="cmap-panel"><div class="cmap-ph"><span class="cmap-ic red" data-ico="shield" aria-hidden="true"></span>IPs malveillantes</div><div class="cmap-pb" id="mpIp"></div></div>
+          </div>
+          <div class="cmap-side cmap-right">
+            <div class="cmap-btns"><button class="xs icon-btn" id="mapShare" title="Copier le lien de cette vue" aria-label="Copier le lien de cette vue"><span data-ico="link"></span></button><button class="xs icon-btn" id="mapFull" title="Plein écran" aria-label="Plein écran"><span data-ico="expand"></span></button></div>
+            <div class="cmap-panel"><div class="cmap-ph"><span class="cmap-ic green" data-ico="globe" aria-hidden="true"></span>Top origines</div><div class="cmap-pb" id="mpCn"></div></div>
+          </div>
+          <div class="cmap-br">
+            <div class="cmap-seg" role="group" aria-label="Vitesse de relecture" id="tlSpeed"><button type="button" data-spd="0.5">0.5x</button><button type="button" data-spd="1">1x</button><button type="button" data-spd="2">2x</button><button type="button" data-spd="4">4x</button></div>
+            <div class="cmap-seg" role="group" aria-label="Période" id="mapRangeSeg"><button type="button" data-mrg="1">1H</button><button type="button" data-mrg="6">6H</button><button type="button" data-mrg="24">24H</button><button type="button" data-mrg="48">48H</button><button type="button" data-mrg="168">7J</button><button type="button" data-mrg="0">Tout</button></div>
+            <div class="cmap-leg" id="mapCatLeg"></div>
+          </div>
+        </div>
+        <div class="cmap-stats">
+          <div class="cmap-stat"><span class="cmap-sic red" data-ico="alerts" aria-hidden="true"></span><div><b id="msA">0</b><small>Alertes</small></div></div>
+          <div class="cmap-stat"><span class="cmap-sic amber" data-ico="server" aria-hidden="true"></span><div><b id="msI">0</b><small>IPs uniques</small></div></div>
+          <div class="cmap-stat"><span class="cmap-sic purple" data-ico="layers" aria-hidden="true"></span><div><b id="msS">0</b><small>Scénarios</small></div></div>
+          <div class="cmap-stat"><span class="cmap-sic green" data-ico="globe" aria-hidden="true"></span><div><b id="msC">0</b><small>Pays</small></div></div>
+        </div>
         <div id="mapTl" class="map-tl" role="group" aria-label="Barre de temps">
           <button id="tlPlay" class="xs icon-btn tl-play" aria-label="Relire la période" title="Relire la période"><span aria-hidden="true">▶</span></button>
           <button id="tlLive" class="xs tl-live on" aria-pressed="true" title="Suivre les attaques en temps réel"><i aria-hidden="true"></i> Direct</button>
+          <small id="tlStart" class="tl-edge"></small>
           <div class="tl-track"><svg id="tlHist" viewBox="0 0 120 30" preserveAspectRatio="none" aria-hidden="true"></svg><input type="range" id="tlPos" min="0" max="1000" value="1000" aria-label="Position dans le temps"></div>
-          <span id="tlTime" class="tl-time" aria-live="off"></span>
-          <select id="tlSpeed" aria-label="Durée de la relecture"><option value="15">Relecture 15 s</option><option value="30">Relecture 30 s</option><option value="60">Relecture 1 min</option><option value="120">Relecture 2 min</option></select>
+          <small id="tlEnd" class="tl-edge"></small>
           <select id="tlTrail" aria-label="Durée d'affichage des arcs"><option value="s">Traînée courte</option><option value="m">Traînée moyenne</option><option value="l">Traînée longue</option></select>
         </div>
         <div id="mapInfo" class="map-info hide" aria-live="polite"></div>
@@ -181,7 +207,7 @@
             <div class="toolbar">
               <div class="field grow filter-box" id="aqBox"><label for="aq" class="sr-only">Requête</label><span class="fb-ico" data-ico="search" aria-hidden="true"></span><input id="aq" placeholder="scenario:ssh AND country:CN OR as:ovh" spellcheck="false" autocomplete="off"><button class="xs on filter-active" data-clear="aq" title="Effacer le filtre">Filtre actif ✕</button></div>
             </div>
-            <div class="syntax" data-target="aq"><span>Champs :</span><button data-ins="ip:">ip:</button><button data-ins="scenario:">scenario:</button><button data-ins="country:">country:</button><button data-ins="as:">as:</button><button data-ins="machine:">machine:</button><button data-ins="origin:">origin:</button><button data-ins="decision:active">decision:</button><button data-ins="simulated:true">simulated:</button><span class="ops">AND · OR · = · &lt;&gt; · "…"</span></div>
+            <div class="syntax" data-target="aq"><span>Champs :</span><button data-ins="ip:">ip:</button><button data-ins="scenario:">scenario:</button><button data-ins="country:">country:</button><button data-ins="as:">as:</button><button data-ins="target:">target:</button><button data-ins="uri:">uri:</button><button data-ins="ua:">ua:</button><button data-ins="status:">status:</button><button data-ins="machine:">machine:</button><button data-ins="origin:">origin:</button><button data-ins="kind:waf">kind:</button><button data-ins="decision:active">decision:</button><button data-ins="simulated:true">simulated:</button><button data-ins="date>=">date&gt;=</button><span class="ops">AND · OR · = · &lt;&gt; · &gt;= · "…"</span></div>
             <div class="range-row">
               <span class="range-lbl"><span data-ico="clock" aria-hidden="true"></span>Période</span>
               <div class="seg" role="group" aria-label="Période" id="alrRange"><button type="button" data-rgv="1">1 h</button><button type="button" data-rgv="24">24 h</button><button type="button" data-rgv="48">48 h</button><button type="button" data-rgv="168">7 j</button><button type="button" data-rgv="720">30 j</button></div>
@@ -192,7 +218,12 @@
             <div class="tabs" role="tablist" aria-label="Affichage">
               <button type="button" role="tab" id="alrTabList" data-agv="0" aria-selected="true">Alertes <span class="tab-count" id="alrTabN"></span></button>
               <button type="button" role="tab" id="alrTabIp" data-agv="1" aria-selected="false">Grouper par IP <span class="tab-count" id="alrTabIpN"></span></button>
+              <div class="tabs-tools">
+                <button class="xs red w hide" id="alrDelSel"><span data-ico="trash" aria-hidden="true"></span><span>Supprimer la sélection</span></button>
+                <button class="xs" id="alrColsBtn" aria-haspopup="true" aria-controls="alrColsPop" aria-expanded="false" title="Colonnes du tableau"><span data-ico="cols" aria-hidden="true"></span><span>Colonnes</span></button>
+              </div>
             </div>
+            <div class="pop col-pop hide" id="alrColsPop" role="menu"></div>
             <label class="check sr-only"><input type="checkbox" id="ag" tabindex="-1" aria-hidden="true"> Grouper par IP</label>
             <div class="tw tw-flush"><table id="at"></table></div>
             <div id="atMore" class="pager pager-pad"></div>
