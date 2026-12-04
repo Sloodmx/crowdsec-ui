@@ -15,7 +15,7 @@ module.exports = Object.freeze({
   LAPI_URL: (env.LAPI_URL || 'http://crowdsec:8080').replace(/\/+$/, ''),
   MACHINE_ID: env.MACHINE_ID || '',
   MACHINE_PASSWORD: env.MACHINE_PASSWORD || '',
-  UA: env.LAPI_USER_AGENT || 'curl/8.14.1',
+  UA: env.LAPI_USER_AGENT || 'curl/8.23.0',
   LAPI_BOUNCER_KEY: env.LAPI_BOUNCER_KEY || '',
 
   AUTH_USER: env.AUTH_USER || '',

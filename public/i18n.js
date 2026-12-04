@@ -71,7 +71,7 @@
     // Paramètres / divers
     'Langue de l\'interface': 'Interface language', 'Appliquée immédiatement, sans rechargement.': 'Applied immediately, no reload.', 'Position du serveur': 'Server location', 'Détectée automatiquement à partir de l\'IP du serveur.': 'Detected automatically from the server IP.', 'Actualiser': 'Refresh',
     'Afficher plus': 'Show more', 'Apparence': 'Appearance', 'Sombre': 'Dark', 'Clair': 'Light', 'Système': 'System', 'Chargement…': 'Loading…', 'Position indisponible (accès Internet requis).': 'Location unavailable (Internet access required).', 'Position indisponible': 'Location unavailable',
-    'Annuler': 'Cancel', 'Date du ban': 'Ban date', 'Durée restante': 'Time left', 'échec': 'failed', 'Confirmer': 'Confirm', 'Valider': 'OK', 'Pays inconnu': 'Unknown country',
+    'Annuler': 'Cancel', 'Pays et AS fournis par ipwho.is (IP inconnue des alertes CrowdSec).': 'Country and AS provided by ipwho.is (IP not found in CrowdSec alerts).', 'Date du ban': 'Ban date', 'Durée restante': 'Time left', 'échec': 'failed', 'Confirmer': 'Confirm', 'Valider': 'OK', 'Pays inconnu': 'Unknown country',
   };
 
   let lang = (() => { try { return localStorage.getItem('lang') === 'en' ? 'en' : 'fr'; } catch { return 'fr'; } })();

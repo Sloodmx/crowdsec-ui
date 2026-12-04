@@ -33,4 +33,19 @@ async function serverLocation(force) {
   return srvLocCache;
 }
 
-module.exports = { serverLocation };
+/** Pays / AS d'une IP publique via ipwho.is (cache 24 h, 2000 entrées max). */
+const ipCache = new Map();
+async function lookupIp(ip) {
+  if (!net.isIP(ip) || isPrivateIp(ip)) return null;
+  const c = ipCache.get(ip);
+  if (c && Date.now() - c.t < 864e5) return c.v;
+  const r = await fetch('https://ipwho.is/' + encodeURIComponent(ip), { headers: { 'User-Agent': 'crowdsec-ui' }, signal: AbortSignal.timeout(5000) });
+  if (!r.ok) throw new Error('GeoIP HTTP ' + r.status);
+  const j = await r.json();
+  const v = j.success === false ? null : { cc: j.country_code || '', as: j.connection?.org || j.connection?.isp || '', asn: j.connection?.asn || null };
+  if (ipCache.size >= 2000) ipCache.delete(ipCache.keys().next().value);
+  ipCache.set(ip, { t: Date.now(), v });
+  return v;
+}
+
+module.exports = { serverLocation, lookupIp };
