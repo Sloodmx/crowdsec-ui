@@ -328,16 +328,37 @@ async function ban({ ip, duration = '24h', reason = 'ban manuel (web-ui)', type 
   return { ip, duration, type, reason: why };
 }
 
+/*
+ * Suppressions refusées par le LAPI (403 « access forbidden from this IP ») :
+ * CrowdSec n'autorise la suppression d'alertes / décisions par une machine que depuis 127.0.0.1 ou une IP
+ * listée dans api.server.trusted_ips. L'interface tourne dans un autre conteneur, donc elle est vue avec
+ * l'IP de la passerelle Docker (ex. 172.20.0.1). Dans ce cas, la même suppression est faite par cscli
+ * DANS le conteneur CrowdSec (connexion locale, donc autorisée), via le socket Docker.
+ */
+const forbidden = e => e?.lapiStatus === 403;
+async function viaCscli(args, e) {
+  const docker = require('./docker');
+  if (!docker.socketExists()) {
+    throw bad(`Le LAPI refuse la suppression depuis l'IP de l'interface. Ajoute le réseau Docker de l'interface à api.server.trusted_ips dans /etc/crowdsec/config.yaml (ex. 172.16.0.0/12), puis redémarre CrowdSec. Détail : ${redact(e.message).slice(0, 200)}`, 403);
+  }
+  return docker.cscli(args);
+}
+async function lapiDelete(path, args) {
+  try { return await lapi(path, 'DELETE'); }
+  catch (e) { if (!forbidden(e)) throw e; await viaCscli(args, e); return { via: 'cscli' }; }
+}
+
 async function unbanValue(ip) {
   ip = String(ip ?? '').trim();
   if (!isIpOrCidr(ip)) throw bad('IP invalide');
-  const r = await lapi('/v1/decisions?' + (ip.includes('/') ? 'range=' : 'ip=') + encodeURIComponent(ip), 'DELETE');
+  const r = await lapiDelete('/v1/decisions?' + (ip.includes('/') ? 'range=' : 'ip=') + encodeURIComponent(ip), ['decisions', 'delete', ip.includes('/') ? '--range' : '--ip', ip]);
   patchDecisions(k => k.value === ip || covers(ip, k.value)); resyncSoon();
   return r;
 }
-async function deleteDecision(id) { await lapi('/v1/decisions/' + encodeURIComponent(id), 'DELETE'); patchDecisions(k => String(k.id) === String(id)); resyncSoon(); }
+async function deleteDecision(id) { if (!/^\d+$/.test(String(id))) throw bad('Identifiant invalide'); await lapiDelete('/v1/decisions/' + encodeURIComponent(id), ['decisions', 'delete', '--id', String(id)]); patchDecisions(k => String(k.id) === String(id)); resyncSoon(); }
 async function deleteAlert(id) {
-  await lapi('/v1/alerts/' + encodeURIComponent(id), 'DELETE');
+  if (!/^\d+$/.test(String(id))) throw bad('Identifiant invalide');
+  await lapiDelete('/v1/alerts/' + encodeURIComponent(id), ['alerts', 'delete', '--id', String(id)]);
   if (AL.map) { for (const [k, a] of AL.map) if (String(a.id) === String(id)) AL.map.delete(k); AL.sorted = null; }
   AL.quick.clear(); patchDecisions((k, x) => String(x.id) === String(id)); resyncSoon();
 }
@@ -403,4 +424,4 @@ async function ipInfo(ip) {
   return out;
 }
 
-module.exports = { login, lapi, lapiAlerts, getData, startWarm, clearCache, isCapi, isExternal, alertKind, EXT_SCEN, nullIp, ban, unbanValue, deleteDecision, deleteAlert, getAlert, ipInfo, health };
+module.exports = { login, lapi, lapiDelete, lapiAlerts, getData, startWarm, clearCache, isCapi, isExternal, alertKind, EXT_SCEN, nullIp, ban, unbanValue, deleteDecision, deleteAlert, getAlert, ipInfo, health };

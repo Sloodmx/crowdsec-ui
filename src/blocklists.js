@@ -3,7 +3,7 @@
 const net = require('net');
 const C = require('./config');
 const store = require('./store');
-const { lapi, clearCache } = require('./lapi');
+const { lapi, lapiDelete, clearCache } = require('./lapi');
 const allowlists = require('./allowlists');
 const notify = require('./notify');
 const { bad, validDuration, durMs, httpUrl, cleanText, intIn, pool, readLimited, redact, isMetadataUrl } = require('./util');
@@ -201,7 +201,7 @@ async function op(b) {
     runNow(!!b.dry).catch(e => console.error('blocklists:', e.message));
     await new Promise(r => setTimeout(r, 200));
   } else if (b.op === 'purge') {
-    await lapi('/v1/decisions?origin=blocklist-import', 'DELETE');
+    await lapiDelete('/v1/decisions?origin=blocklist-import', ['decisions', 'delete', '--origin', 'blocklist-import']);
     imp = {}; store.save(BLS, imp); clearCache();
   } else throw bad('Opération inconnue');
   await saveCfg();

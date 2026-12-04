@@ -159,7 +159,7 @@
     ['En-tête réservé : ', 'Reserved header: '], ["Nom d'en-tête invalide : ", 'Invalid header name: '], ["Valeur d'en-tête invalide : ", 'Invalid header value: '],
     ['Réponse trop volumineuse', 'Response too large'], ['Allowlists indisponibles : ', 'Allowlists unavailable: '], ['Dédoublonnage LAPI : ', 'LAPI deduplication: '],
     ['Conteneur ', 'Container '], ['Ban refusé : cette IP ou plage contient votre propre adresse', 'Ban refused: this IP or range contains your own address'], ['Ban refusé', 'Ban refused'],
-    ['Redémarrage de CrowdSec impossible', 'Could not restart CrowdSec'], ['CrowdSec ne redémarre pas : vérifie', 'CrowdSec does not come back up: check'],
+    ['Redémarrage de CrowdSec impossible', 'Could not restart CrowdSec'], ['Le LAPI refuse la suppression depuis l\'IP de l\'interface. Ajoute le réseau Docker de l\'interface à api.server.trusted_ips dans /etc/crowdsec/config.yaml (ex. 172.16.0.0/12), puis redémarre CrowdSec. Détail : ', 'The LAPI refuses deletions from the UI\'s IP. Add the UI\'s Docker network to api.server.trusted_ips in /etc/crowdsec/config.yaml (e.g. 172.16.0.0/12), then restart CrowdSec. Detail: '], ['CrowdSec ne redémarre pas : vérifie', 'CrowdSec does not come back up: check'],
   ];
   function tr(m) {
     m = String(m ?? '');
