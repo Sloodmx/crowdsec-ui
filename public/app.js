@@ -179,9 +179,9 @@ function confirmDlg({ title, body = '', target = [], ok = t('Confirmer'), danger
      <div class="md-actions"><button data-md="no" ${danger ? 'autofocus' : ''}>${t('Annuler')}</button><button data-md="yes" class="${danger ? 'red' : 'on'}" ${danger ? '' : 'autofocus'}>${esc(ok)}</button></div>`,
     { size: 'sm', onClose: v => res(v === true) }));
 }
-function promptDlg({ title, label, value = '' }) {
+function promptDlg({ title, label, value = '', maxLength = 60 }) {
   return new Promise(res => {
-    openModal(`<h3 id="mdTitle">${esc(title)}</h3><form id="pdForm" class="form-grid"><div class="field"><label for="pdIn">${esc(label)}</label><input id="pdIn" value="${esc(value)}" autofocus maxlength="60"></div>
+    openModal(`<h3 id="mdTitle">${esc(title)}</h3><form id="pdForm" class="form-grid"><div class="field"><label for="pdIn">${esc(label)}</label><input id="pdIn" value="${esc(value)}" autofocus maxlength="${Math.max(1, Math.min(+maxLength || 60, 256))}"></div>
       <div class="md-actions"><button type="button" data-md="no">${t('Annuler')}</button><button class="on" type="submit">${t('Valider')}</button></div></form>`, { size: 'sm', onClose: v => res(typeof v === 'string' ? v : null) });
     $('#pdForm').onsubmit = e => { e.preventDefault(); const v = $('#pdIn').value.trim(); if (v) closeModal(v); };
   });
@@ -976,6 +976,8 @@ document.addEventListener('click', async e => {
     else if (key === 'svren') {
       closePops();
       const n = await promptDlg({ title: t('Renommer la vue'), label: t('Nouveau nom'), value: f.name }); if (!n || n === f.name) return;
+      const clash = (SV.list[v] || []).find(x => x.name === n);
+      if (clash && !await confirmDlg({ title: t('Remplacer la vue existante ?'), target: [[t('Nom'), n], [t('Filtre'), svSummary(v, clash)]], ok: t('Remplacer'), danger: true })) return;
       await api('POST', '/api/filters', { ...f, view: v, name: n });
       svSet(v, await api('DELETE', '/api/filters?name=' + encodeURIComponent(f.name) + '&view=' + v)); toast(t('Vue renommée') + ' : ' + n);
     } else if (key === 'svdel') {

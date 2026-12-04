@@ -52,7 +52,12 @@
   /** Local redirect only (no open redirect). */
   const next = (() => {
     const n = new URLSearchParams(location.search).get('next') || '/';
-    const ok = /^\/(?!\/)/.test(n) && !n.startsWith('/login') ? n : '/';
+    let ok = '/';
+    try {
+      // L'URL est résolue par le navigateur lui-même : « /\evil », « /<TAB>/evil » ou « //evil » changent d'origine et sont refusées.
+      const u = new URL(n, location.origin);
+      if (u.origin === location.origin && /^\/(?![\/\\])/.test(n) && !/[\x00-\x20\\]/.test(n) && !u.pathname.startsWith('/login')) ok = u.pathname + u.search + u.hash;
+    } catch {}
     // Le fragment (#vue?filtre) d'un lien partagé est conservé par le navigateur lors de la redirection vers /login.
     return ok.includes('#') || !/^#[a-z][\w-]*(\?.*)?$/.test(location.hash) ? ok : ok + location.hash;
   })();

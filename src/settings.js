@@ -11,7 +11,7 @@ const OPT_KEY = /^[\w.-]{1,40}$/;
 /** Filtre normalisé ; les entrées héritées (sans vue) appartiennent aux alertes. */
 const norm = f => ({
   name: String(f.name), view: VIEWS.includes(f.view) ? f.view : 'alr', q: typeof f.q === 'string' ? f.q : '',
-  opts: f.opts && typeof f.opts === 'object' && !Array.isArray(f.opts) ? f.opts : {}, isDefault: f.isDefault === true,
+  opts: (() => { try { return cleanOpts(f.opts); } catch { return {}; } })(), isDefault: f.isDefault === true,
 });
 
 let settings = store.load(FILE, { filters: [] });

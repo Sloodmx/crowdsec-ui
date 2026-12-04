@@ -318,7 +318,7 @@ async function bouncerDel(name, ip, btn) {
   if (await write('/api/engine/bouncers', { op: 'delete', name }, { btn, ok: `${t('Bouncer supprimé')} : ${name}` })) refreshViews([]);
 }
 async function bouncerAdd() {
-  const name = await C.promptDlg({ title: t('Ajouter un bouncer'), label: t('Nom du bouncer'), value: '' });
+  const name = await C.promptDlg({ title: t('Ajouter un bouncer'), label: t('Nom du bouncer'), value: '', maxLength: 128 });
   if (name == null) return;
   if (!NAME_RE.test(name)) { C.toast(t('Nom invalide (lettres, chiffres, . _ @ -, 128 max)'), 'err'); return; }
   const r = await write('/api/engine/bouncers', { op: 'add', name });
@@ -345,6 +345,7 @@ const FILT = {
   upd: i => i.status === 'update-available', taint: i => i.tainted || i.status === 'tainted', local: i => i.local || i.status === 'local', avail: i => !i.installed && i.status === 'disabled',
 };
 const HS = { type: C.ls.get('hub:type', 'collections'), f: C.ls.get('hub:f', 'all'), q: '' };
+/* Valeur mémorisée invalide (ancienne version, édition manuelle) : retour au filtre « all » au premier rendu. */
 const ST_RANK = { 'update-available': 0, tainted: 1, enabled: 2, local: 3, disabled: 4 };
 view('hub', 'Hub', IC.hub, {
   group: 'monitor', after: 'eng',
@@ -390,6 +391,7 @@ function hubRows() {
   const items = LD.hub.data?.v?.items || [], q = HS.q.trim().toLowerCase();
   const inType = items.filter(i => i.type === HS.type);
   const match = i => !q || [i.name, i.description, i.author].join(' ').toLowerCase().includes(q);
+  if (!FILT[HS.f]) HS.f = 'all';
   return { items, inType, match, rows: inType.filter(i => FILT[HS.f](i) && match(i)).sort((a, b) => (ST_RANK[a.status] ?? 9) - (ST_RANK[b.status] ?? 9) || a.name.localeCompare(b.name)) };
 }
 function renderHubTable() {
@@ -612,12 +614,9 @@ function scnSheet(name) {
 function allAlerts(name) {
   const q = `scenario="${name}"`;
   C.closeModal();
-  location.hash = '#alr?q=' + encodeURIComponent(q);
-  C.go('alr');
-  setTimeout(() => {
-    const aq = document.getElementById('aq');
-    if (aq && aq.value.trim() !== q) { aq.value = q; aq.dispatchEvent(new Event('input', { bubbles: true })); }
-  }, 60);
+  const aq = document.getElementById('aq');
+  if (aq) { aq.value = q; aq.dispatchEvent(new Event('input', { bubbles: true })); }
+  C.go('alr');                                  // go() met ensuite l'URL à jour (#alr?q=…)
 }
 C.onData(() => { if (C.tab === 'scn' && LD.scn.data && !LD.scn.data.h.e) { if ($('#egScnTable')) renderScnTable(); else renderScn(LD.scn); } });
 

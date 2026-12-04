@@ -1,6 +1,6 @@
 # CrowdSec Web UI
 
-A lightweight, self-hosted web dashboard for [CrowdSec](https://www.crowdsec.net/). It shows your alerts and active decisions, maps attacks on a world map, manages allowlists and dynamic-DNS entries, imports public blocklists, sends notifications and aggregates Prometheus metrics from several CrowdSec agents.
+A lightweight, self-hosted web dashboard for [CrowdSec](https://www.crowdsec.net/), laid out like the CrowdSec Console. It shows your alerts and active decisions, maps attacks on a world map, manages your Security Engines (machines, bouncers, Hub, simulation, console options), allowlists and dynamic-DNS entries, imports public blocklists, sends notifications and aggregates Prometheus metrics from several CrowdSec agents.
 
 - **No build step, no dependencies.** The server is plain Node.js and the frontend is vanilla JavaScript.
 - **Single container.** It talks to your CrowdSec Local API (LAPI) as a machine, and to `cscli` through the Docker socket.
@@ -27,6 +27,11 @@ A lightweight, self-hosted web dashboard for [CrowdSec](https://www.crowdsec.net
 
 ## Features
 
+### Interface
+- **Console-like layout:** sidebar grouped by area (Overview, Threats, Security Engine, Configuration), breadcrumb top bar with a global search (an IP opens its details, any other text searches alerts; press `/` to focus it), a user menu, and a page header with a description and actions on every page. Navy, violet and orange theme with AA contrast, in dark, light or system mode.
+- **Saved views everywhere:** on Alerts, Decisions, World map and Statistics, save the current filters and options under a name, apply, rename or delete them, and mark one as the default view of the page.
+- **Shareable links:** the current filters are kept in the URL (e.g. `#alr?q=country%3DUS&g=1`), so a copied link opens the same view, even after signing in.
+
 ### Monitoring
 - **Dashboard:** KPIs (alerts, unique IPs, countries, scenarios, active bans, coverage, events), an alerts-over-time chart with hover tooltips, and top rankings (scenarios, categories, countries, banned countries, AS / hosting providers, IPs, ban type and origin, hour of day).
 - **Click to filter:** click a country, scenario, IP, AS or category on the dashboard to open the matching Alerts or Decisions view, already filtered.
@@ -35,10 +40,18 @@ A lightweight, self-hosted web dashboard for [CrowdSec](https://www.crowdsec.net
   - animated arcs from each source IP to your server;
   - hover an arc for details (IP, country, AS, scenario, category, alert and decision counts, last seen), or click it to pin the details with *Inspect* and *Ban* actions;
   - a table of attacks for the selected time window under the map, filterable by clicking a country.
-- **Alerts:** a query language (`scenario:ssh AND country:CN OR as:ovh`), removable active-filter chips, field shortcuts, saved filters, group by IP, column sorting, pagination, and CSV / JSON export.
-- **Decisions:** ban date, human-readable remaining time, sorting, de-duplication, pagination, and CSV / JSON export.
+- **Alerts:** a *Visualizer* panel with facets (source IP, source AS, country, scenario, machine, origin): one click includes a value, `−` excludes it. A query language is also available (`scenario:ssh AND country:CN OR as:ovh`), plus time-range chips, removable active-filter chips, group by IP, column sorting, pagination, and CSV / JSON export.
+- **Decisions:** facets (type, origin, scenario, country, AS), ban date, human-readable remaining time, sorting, de-duplication, pagination, and CSV / JSON export.
 - **Statistics:** daily history (7, 30 or 90 days) with comparison to the previous period, repeat offenders, and machines that went silent.
 - **Metrics:** Prometheus metrics aggregated from several CrowdSec instances (parsers, buckets, LAPI latency, bouncers, machines).
+
+### Security Engine
+These pages need the Docker socket: they run `cscli` inside the CrowdSec container.
+- **Security Engines:** log processors (machines) and remediation components (bouncers) as cards or tables, with online / stale / offline / pending status, versions (outdated ones are flagged) and last heartbeat or pull. Validate or delete machines, add or delete bouncers; a new bouncer's API key is shown once.
+- **Hub:** collections, parsers, scenarios, post-overflows, contexts and AppSec configs and rules, with search and status filters (installed, updates, tainted, local, available). Install, upgrade or remove items, update the hub index or upgrade everything. A detail drawer shows the description, labels (behaviour, MITRE ATT&CK, CVE, confidence), references, dependencies and the YAML source.
+- **Scenarios:** installed scenarios with their alert count, recent activity, last alert and simulation switch, including scenarios that only run on remote agents. Each scenario has a sheet with its recent alerts, top countries and IPs, and a link to all its alerts.
+- **Simulation & Console:** turn simulation mode on globally or per scenario, and manage the data shared with the CrowdSec Console (custom, manual, tainted, context, console management).
+- **Reload CrowdSec:** a banner appears when a change needs a reload, and reloads CrowdSec in one click (SIGHUP).
 
 ### Response
 - **Quick ban:** from any IP, choose a preset duration (1h, 24h, 7d, 30d) or a custom one, a type (`ban`, `captcha`, `throttle`) and a reason.
@@ -255,7 +268,15 @@ All endpoints are under `/api` and require authentication: a session cookie (fro
 | GET | `/api/allowlists/check?ip=` | Check whether an IP is allowlisted. |
 | POST ✎ / DELETE ✎ | `/api/ddns/sync` · `/api/ddns?list=&domain=` | Resync, or stop tracking a domain. |
 | GET | `/api/history` | Daily statistics. |
-| GET / POST ✎ / DELETE ✎ | `/api/filters` | Saved alert filters. |
+| GET / POST ✎ / DELETE ✎ | `/api/filters[?view=]` | Saved views `{name, view, q, opts, isDefault}` for `alr`, `dec`, `map` and `hs` (no `view` = all). |
+| GET / POST ✎ | `/api/engine/machines` | Log processors; operations `validate`, `delete`. |
+| GET / POST ✎ | `/api/engine/bouncers` | Remediation components; operations `add` (returns the API key once), `delete`. |
+| POST ✎ | `/api/engine/reload` | Reloads CrowdSec (SIGHUP to the CrowdSec container). |
+| GET | `/api/hub[?refresh=1]` | All hub items with their status (cached 60 s). |
+| GET | `/api/hub/item?type=&name=` | Item details: labels, references, dependencies, YAML. |
+| POST ✎ | `/api/hub` | Operations `update`, `upgrade`, `install`, `remove`. |
+| GET / POST ✎ | `/api/simulation` | Global and per-scenario simulation mode. |
+| GET / POST ✎ | `/api/console` | Console enrolment status and sharing options. |
 | GET / POST ✎ | `/api/notif` | Channels, rules and log; operations `addChannel`, `updateChannel`, `delChannel`, `addRule`, `delRule`, `toggle`, `test`, `clearLog`. |
 | GET / POST ✎ | `/api/blocklists` | Configuration and feed status; operations `cfg`, `toggle`, `addCustom`, `delCustom`, `run`, `purge`. |
 | GET | `/api/metrics` | Parsed Prometheus metrics from every `METRICS_URLS` source. |
@@ -281,14 +302,17 @@ src/
   blocklists.js      blocklist import
   geo.js             server geolocation
   metrics.js         Prometheus scraping
-  settings.js        saved filters
+  settings.js        saved views (per page, default view)
+  engine.js          machines, bouncers, hub, simulation, console (cscli)
   audit.js           audit log
 public/
   index.html         markup
   login.html         sign-in page (login.js)
   app.css            design tokens and components (dark / light)
   i18n.js            English / French strings
-  app.js             application logic
+  app.js             application logic, saved views, extension API (window.CSUI)
+  engine.js          Security Engines, Hub, Scenarios, Simulation & Console pages
+  engine.css         styles of those pages
   topo.js            minimal TopoJSON decoder
   d3.min.js          D3 v7.9.0 (bundled, ISC license)
 ```
@@ -336,8 +360,11 @@ The LAPI was reached, but it rejected the credentials. Check, in order:
    ```
 6. If the LAPI is behind a reverse proxy, the 401 may come from the proxy, not from CrowdSec.
 
-### Allowlist actions fail / "Docker socket not found"
+### Allowlist actions or Security Engine pages fail / "Docker socket not found"
 Mount `/var/run/docker.sock`, make sure `CROWDSEC_CONTAINER` matches the actual container name, and run the UI on the same host as the LAPI.
+
+### "Reload CrowdSec" restarts the container instead of reloading it
+The reload sends `SIGHUP` to the CrowdSec container's main process. The official `crowdsecurity/crowdsec` image runs CrowdSec as that process, so it reloads its configuration. With a custom entrypoint that does not `exec crowdsec`, the signal can stop the container; with `restart: unless-stopped` it simply restarts, which also applies the change.
 
 ### External blocklists are still visible
 Check which origins your decisions use:

@@ -150,19 +150,32 @@ function normHubItem(type, i) {
   };
 }
 
+/* ---------- Cache court des lectures (5 s, requêtes en vol partagées), vidé après chaque écriture ---------- */
+const memo = new Map();
+function cached(key, fn, ttl = 5000) {
+  const c = memo.get(key);
+  if (c && (c.p || Date.now() - c.at < ttl)) return c.p || Promise.resolve(c.v);
+  const e = { at: 0, p: null };
+  e.p = fn().then(v => { e.v = v; e.at = Date.now(); e.p = null; return v; }, err => { memo.delete(key); throw err; });
+  memo.set(key, e);
+  return e.p;
+}
+/** Écriture sérialisée ; le cache des lectures est vidé ensuite, qu'elle réussisse ou non. */
+const locked = fn => withLock(LOCK, fn).finally(() => memo.clear());
+
 /* ---------- Machines ---------- */
-async function machines() {
+async function machinesNow() {
   const r = await run(['machines', 'list', '-o', 'json']);
   return { machines: asList(parseJson(r.stdout)).filter(x => x && typeof x === 'object').map(normMachine).filter(m => m.name) };
 }
 function machineOp(b) {
   const op = needOp(b.op, ['validate', 'delete']), name = needName(b.name);
   if (op === 'delete' && name === C.MACHINE_ID) throw bad('Impossible de supprimer la machine utilisée par cette interface');
-  return withLock(LOCK, async () => ({ ok: 1, output: output(await run(['machines', op, name])) }));
+  return locked(async () => ({ ok: 1, output: output(await run(['machines', op, name])) }));
 }
 
 /* ---------- Bouncers ---------- */
-async function bouncers() {
+async function bouncersNow() {
   const r = await run(['bouncers', 'list', '-o', 'json']);
   return { bouncers: asList(parseJson(r.stdout)).filter(x => x && typeof x === 'object').map(normBouncer).filter(b => b.name) };
 }
@@ -176,7 +189,7 @@ function extractKey(r) {
 }
 function bouncerOp(b) {
   const op = needOp(b.op, ['add', 'delete']), name = needName(b.name);
-  return withLock(LOCK, async () => {
+  return locked(async () => {
     if (op === 'delete') return { ok: 1, output: output(await run(['bouncers', 'delete', name])) };
     const r = await runFirst([['bouncers', 'add', name, '-o', 'raw'], ['bouncers', 'add', name]]);
     const key = extractKey(r);
@@ -228,6 +241,8 @@ async function hub(refresh) {
   return { ...c.data, cachedAt: new Date(c.at).toISOString() };
 }
 const SAFE_PATH = /^\/[\w./@+-]+\.ya?ml$/;
+/* Seuls les dossiers du hub et des éléments installés sont lisibles (jamais les fichiers d'identifiants de /etc/crowdsec). */
+const SAFE_DIRS = /^\/etc\/crowdsec\/(hub|collections|parsers|scenarios|postoverflows|contexts|appsec-configs|appsec-rules)\//;
 /** Contenu YAML d'un élément : champ « content » de cscli, sinon lecture du fichier dans le conteneur. */
 async function itemContent(j) {
   const c = j.content ?? j.Content;
@@ -244,7 +259,7 @@ async function itemContent(j) {
   const rp = str(pick(j, 'path', 'Path', 'remote_path'));
   if (rp && !rp.startsWith('/')) cands.push('/etc/crowdsec/hub/' + rp);
   for (const p of cands) {
-    if (!SAFE_PATH.test(p) || p.split('/').includes('..') || !p.startsWith('/etc/crowdsec/')) continue;
+    if (!SAFE_PATH.test(p) || p.split('/').includes('..') || !SAFE_DIRS.test(p)) continue;
     try { const f = await docker.readFile(p, CONTENT_MAX); if (f) return f.content; } catch {}
   }
   return undefined;
@@ -284,7 +299,7 @@ function hubOp(b) {
     else if (b.type !== undefined && b.type !== null && b.type !== '') args = [needType(b.type), 'upgrade', '--all'];
     else args = ['hub', 'upgrade'];
   } else args = [needType(b.type), op, needItem(b.name)];
-  return withLock(LOCK, async () => {
+  return locked(async () => {
     try {
       const r = await run(args, { timeout: 300000 });
       return { ok: 1, output: output(r), needsReload: op !== 'update' };
@@ -293,7 +308,7 @@ function hubOp(b) {
 }
 
 /* ---------- Rechargement ---------- */
-const reload = () => withLock(LOCK, () => docker.reload());
+const reload = () => locked(() => docker.reload());
 
 /* ---------- Simulation ---------- */
 function parseSimText(txt) {
@@ -320,7 +335,7 @@ function simFromJson(j) {
   if (j.simulation !== undefined && j.scenarios === undefined && !g) { scenarios = exclusions; exclusions = []; }
   return { global: g, scenarios, exclusions };
 }
-async function simulation() {
+async function simulationNow() {
   const r = await docker.cscliJson(['simulation', 'status', '-o', 'json']);
   let j;
   try { j = simFromJson(parseJson(r.stdout)); } catch { j = null; }
@@ -332,7 +347,7 @@ async function simulation() {
 function simulationOp(b) {
   const op = needOp(b.op, ['enable', 'disable']);
   const args = b.global === true ? ['simulation', op, '--global'] : ['simulation', op, (() => { if (!okItem(b.scenario)) throw bad('Scénario invalide'); return b.scenario; })()];
-  return withLock(LOCK, async () => ({ ok: 1, output: output(await run(args)), needsReload: true }));
+  return locked(async () => ({ ok: 1, output: output(await run(args)), needsReload: true }));
 }
 
 /* ---------- Console ---------- */
@@ -359,7 +374,7 @@ function parseConsoleText(txt) {
   }
   return o;
 }
-async function consoleStatus() {
+async function consoleStatusNow() {
   const r = await docker.cscliJson(['console', 'status', '-o', 'json']);
   let src = null;
   try {
@@ -379,8 +394,13 @@ async function consoleStatus() {
 function consoleOp(b) {
   const op = needOp(b.op, ['enable', 'disable']);
   if (!CONSOLE_OPTIONS.includes(b.option)) throw bad('Option de console invalide');
-  return withLock(LOCK, async () => ({ ok: 1, output: output(await run(['console', op, b.option])), needsReload: true }));
+  return locked(async () => ({ ok: 1, output: output(await run(['console', op, b.option])), needsReload: true }));
 }
+
+const machines = () => cached('machines', machinesNow);
+const bouncers = () => cached('bouncers', bouncersNow);
+const simulation = () => cached('simulation', simulationNow);
+const consoleStatus = () => cached('console', consoleStatusNow);
 
 module.exports = {
   machines, machineOp, bouncers, bouncerOp, hub, hubItem, hubOp, reload, simulation, simulationOp, consoleStatus, consoleOp,

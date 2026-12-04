@@ -56,8 +56,20 @@ function demux(buf) {
   return { stdout: Buffer.concat(out).toString('utf8'), stderr: Buffer.concat(err).toString('utf8') };
 }
 
+/* Au plus 3 exec cscli simultanés : un afflux de requêtes (même en lecture seule) ne peut pas saturer le conteneur CrowdSec. */
+const EXEC_MAX = 3;
+let execActive = 0;
+const execQueue = [];
+async function execSlot(fn) {
+  if (execActive >= EXEC_MAX) await new Promise(r => execQueue.push(r));
+  execActive++;
+  try { return await fn(); } finally { execActive--; execQueue.shift()?.(); }
+}
+const pause = ms => new Promise(r => setTimeout(r, ms));
+
 /** Crée et lance un exec cscli ; renvoie { body (Buffer brut), exitCode }. */
-async function execRaw(args, tty, timeout) {
+function execRaw(args, tty, timeout) { return execSlot(() => execRawNow(args, tty, timeout)); }
+async function execRawNow(args, tty, timeout) {
   const c = await dk('POST', cpath('/exec'), { AttachStdout: true, AttachStderr: true, Tty: tty, Cmd: ['cscli', ...args] }, timeout);
   if (c.code === 404) throw new Error(`Conteneur "${C.CROWDSEC_CONTAINER}" introuvable (HTTP 404)`);
   if (c.code === 409) throw new Error(`Conteneur "${C.CROWDSEC_CONTAINER}" arrêté`);
@@ -65,7 +77,13 @@ async function execRaw(args, tty, timeout) {
   const id = JSON.parse(c.body).Id;
   if (!/^[\w-]{1,128}$/.test(String(id || ''))) throw new Error('Docker exec: identifiant invalide');
   const s = await dk('POST', `/exec/${id}/start`, { Detach: false, Tty: tty }, timeout);
-  const i = JSON.parse((await dk('GET', `/exec/${id}/json`, null, 10000)).body);
+  // Le code de sortie peut ne pas être encore enregistré par Docker : on attend la fin réelle (max ~1 s).
+  let i = {};
+  for (let k = 0; k < 20; k++) {
+    i = JSON.parse((await dk('GET', `/exec/${id}/json`, null, 10000)).body);
+    if (i.Running === false || Number.isInteger(i.ExitCode) && i.Running !== true) break;
+    await pause(50);
+  }
   return { body: s.body, exitCode: Number.isInteger(i.ExitCode) ? i.ExitCode : -1 };
 }
 
