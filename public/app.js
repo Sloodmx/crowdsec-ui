@@ -34,9 +34,34 @@ const ICO = {
   settings: _svg('<path d="M4 21v-7"/><path d="M4 10V3"/><path d="M12 21v-9"/><path d="M12 8V3"/><path d="M20 21v-5"/><path d="M20 12V3"/><path d="M1 14h6"/><path d="M9 8h6"/><path d="M17 16h6"/>'),
   logout: _svg('<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/>'),
   copy: _svg('<rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>'),
+  search: _svg('<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>'),
+  filter: _svg('<path d="M3 5h18l-7 8.5V19l-4 2v-7.5z"/>'),
+  download: _svg('<path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/>'),
+  clock: _svg('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'),
+  chev: _svg('<path d="m6 9 6 6 6-6"/>'),
+  bookmark: _svg('<path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>'),
+  star: _svg('<path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z"/>'),
+  trash: _svg('<path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/>'),
+  link: _svg('<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>'),
+  edit: _svg('<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>'),
+  server: _svg('<rect x="3" y="3" width="18" height="7" rx="2"/><rect x="3" y="14" width="18" height="7" rx="2"/><path d="M7 6.5h.01"/><path d="M7 17.5h.01"/>'),
+  hub: _svg('<circle cx="12" cy="12" r="3"/><circle cx="12" cy="4" r="2"/><circle cx="12" cy="20" r="2"/><circle cx="4" cy="12" r="2"/><circle cx="20" cy="12" r="2"/><path d="M12 6v3M12 15v3M6 12h3M15 12h3"/>'),
 };
 $$('[data-ico]').forEach(el => { el.innerHTML = ICO[el.dataset.ico] || ''; });
 const TITLES = { dash: 'Dashboard', map: 'Carte mondiale', dec: 'Décisions', alr: 'Alertes', al: 'Allowlists', hs: 'Statistiques', mt: 'Métriques', nf: 'Notifications', bl: 'Blocklists', st: 'Paramètres' };
+/** Description d'une ligne affichée sous le titre de chaque page (texte source FR). */
+const DESCS = {
+  dash: 'Vue d\'ensemble de l\'activité détectée par vos Security Engines.',
+  map: 'Origine géographique des attaques et trajectoires vers votre serveur.',
+  alr: 'Explorez les alertes : filtrez par IP, AS, pays, scénario, machine et période.',
+  dec: 'Décisions de remédiation actives (ban, captcha, throttle) appliquées par vos bouncers.',
+  hs: 'Tendances historiques, récidivistes et comparaison avec la période précédente.',
+  mt: 'Métriques Prometheus des Security Engines : acquisition, parsers, scénarios et LAPI.',
+  al: 'IP, plages et domaines qui ne doivent jamais être bloqués.',
+  bl: 'Import de listes publiques d\'IP malveillantes sous forme de décisions.',
+  nf: 'Canaux et règles d\'envoi des alertes (ntfy, Gotify, webhook, Apprise).',
+  st: 'Langue, apparence et position du serveur.',
+};
 const TABS = Object.keys(TITLES);
 
 /* =====================================================================
@@ -102,7 +127,7 @@ async function api(m, u, b) {
 let leaving = false;
 function toLogin() {
   if (leaving) return; leaving = true;
-  const here = location.pathname + location.search;
+  const here = location.pathname + location.search + location.hash;   // le hash (vue + filtre partagé) survit à la connexion
   location.replace('/login' + (here && here !== '/' ? '?next=' + encodeURIComponent(here) : ''));
 }
 const showErr = e => { $('#msg').textContent = t('Erreur') + ' : ' + e.message; };
@@ -181,7 +206,7 @@ document.addEventListener('click', e => {
   const cp = e.target.closest('[data-copy]'); if (cp) copyText(cp.dataset.copy);
 });
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape') { if (mdOpen()) { closeModal(false); return; } if (sb.classList.contains('open')) sbSet(false); }
+  if (e.key === 'Escape') { if (mdOpen()) { closeModal(false); return; } if (closePops(true)) return; if (sb.classList.contains('open')) sbSet(false); }
   if (e.key === 'Tab') {
     const scope = mdOpen() ? $('#mdb') : (sb.classList.contains('open') && innerWidth < 1024 ? sb : null);
     if (!scope) return;
@@ -304,7 +329,7 @@ async function load() {
       hc.textContent = fmt(hn) + ' ' + t('masquées');
       hc.title = Object.entries(D.hidden?.origins || {}).map(([o, n]) => `${o} : ${fmt(n)}`).join(' · ');
       DATA_VIEWS.forEach(v => dirty.add(v));
-      renderActive();
+      renderActive(); navCounts();
       for (const f of DATA_LISTENERS) { try { f(D); } catch (x) { console.error(x); } }
       $('#sbStatus').textContent = clock();
       $('#sbStatus').title = D.ms ? `LAPI : ${(D.ms / 1000).toFixed(1)} s` + (D.stale ? ` · cache ${D.stale} s` : '') : '';
@@ -323,19 +348,31 @@ function ensure(v, force) {
   if (L.p) return;
   L.p = L.fetch().then(d => { L.data = d; L.at = Date.now(); if (tab === v) L.render(); }).catch(e => { if (tab === v) showErr(e); }).finally(() => { L.p = null; });
 }
+/** En-tête de page (titre, description, fil d'Ariane, actions propres à la vue). */
+function updateHeader() {
+  const v = tab;
+  $('#pageTitle').textContent = t(TITLES[v]);
+  $('#pageDesc').textContent = DESCS[v] ? t(DESCS[v]) : '';
+  $('#crumbPage').textContent = t(TITLES[v]);
+  let g = $(`.nav [data-t="${v}"]`)?.previousElementSibling;
+  while (g && !g.classList.contains('nav-group')) g = g.previousElementSibling;
+  $('#crumbGroup').textContent = g ? g.textContent.trim() : '';
+  $$('#pageActions .pa').forEach(p => p.classList.toggle('hide', p.dataset.pa !== v));
+  document.title = t(TITLES[v]) + ' · CrowdSec UI';
+}
 function go(v, { focus } = {}) {
   if (!TABS.includes(v)) v = 'dash';
   tab = v; ls.set('tab', v);
-  $$('[data-t]').forEach(b => { const on = b.dataset.t === v; b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
+  $$('.nav [data-t]').forEach(b => { const on = b.dataset.t === v; b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   TABS.forEach(s => $('#' + s).classList.toggle('hide', s !== v));
-  $('#pageTitle').textContent = t(TITLES[v]);
-  document.title = t(TITLES[v]) + ' · CrowdSec UI';
+  updateHeader(); closePops();
   if (innerWidth < 1024) sbSet(false);
   hideTip();
-  if (DATA_VIEWS.includes(v)) { if (v === 'map') { if (dirty.has('map') || !MAP.svg) renderMap(); } else renderActive(); if (v === 'alr') ensure('sf'); }
+  if (DATA_VIEWS.includes(v)) { if (v === 'map') { if (dirty.has('map') || !MAP.svg) renderMap(); } else renderActive(); }
   else if (v === 'st') loadSettings(); else ensure(v);
   try { VIEW_HOOKS[v]?.onShow?.(); } catch (e) { console.error(e); }
   if (focus) { const el = $(focus); el?.focus(); el?.closest('.filter-box')?.classList.add('flash'); setTimeout(() => el?.closest('.filter-box')?.classList.remove('flash'), 1300); }
+  syncHash(); svDefault(v); svRenderBtn(v);
 }
 document.addEventListener('click', e => { const b = e.target.closest('[data-t]'); if (b) go(b.dataset.t); });
 
@@ -349,6 +386,7 @@ async function loadHealth() {
     document.body.classList.toggle('ro', !!h.ro);
     if (h.version) { const v = $('#appVer'); if (v) v.textContent = 'v' + h.version; }
     hset('#hLapi', h.lapi.ok === false ? 'err' : h.lapi.ok ? 'ok' : '', h.lapi.ok === false ? t('erreur') : h.lapi.fetchMs ? (h.lapi.fetchMs / 1000).toFixed(1) + ' s' : h.lapi.at ? ago(h.lapi.at) : '…', tr(h.lapi.err) || (h.lapi.fetchMs ? T('Durée du dernier chargement complet depuis le LAPI', 'Last full LAPI load time') : ''));
+    $('#crumbDot').dataset.s = h.lapi.ok === false ? 'err' : h.lapi.ok ? 'ok' : '';
     hset('#hDocker', h.docker.ok ? 'ok' : 'err', h.docker.ok ? 'OK' : h.docker.socket ? t('erreur') : t('absent'), tr(h.docker.err) || '');
     hset('#hStats', h.stats.ok === false ? 'err' : h.stats.last ? 'ok' : '', h.stats.last ? ago(h.stats.last) : t('jamais'), h.stats.err || '');
     hset('#hDdns', h.ddns.errors ? 'warn' : h.ddns.last ? 'ok' : '', h.ddns.running ? '…' : h.ddns.errors ? h.ddns.errors + ' ' + t('erreur(s)') : h.ddns.last ? ago(h.ddns.last) : t('jamais'));
@@ -363,7 +401,7 @@ async function loadMe() {
   try {
     const me = await api('GET', '/api/me');
     if (!me.auth || me.via !== 'session') return;           // pas de compte (auth désactivée) ou accès script
-    $('#whoUser').textContent = me.user;
+    $('#whoUser').textContent = me.user; $('#whoUserTop').textContent = me.user; $('#userAv').textContent = String(me.user || '?').slice(0, 1);
     $('#whoRole').textContent = t(me.role === 'ro' ? 'Lecture seule' : 'Administrateur');
     $('#userBox').classList.remove('hide');
   } catch {}
@@ -398,7 +436,8 @@ const tst = (a, c) => {
   if (c.f === 'country' && c.o !== '<>') { const x = c.v; if (s === x || cname(a.cn).toLowerCase() === x) return true; if (c.o === '=') return false; }
   return c.o === '=' ? s === c.v : c.o === '<>' ? s !== c.v : s.includes(c.v);
 };
-const filt = (arr, q) => { q = (q || '').trim(); if (!q) return arr; const O = parseQ(q); return arr.filter(a => O.some(g => g.every(c => tst(a, c)))); };
+const filtO = (arr, O) => arr.filter(a => O.some(g => g.every(c => tst(a, c))));
+const filt = (arr, q) => { q = (q || '').trim(); if (!q) return arr; return filtO(arr, parseQ(q)); };
 
 /** Puces des conditions actives sous un champ de filtre ; chaque puce se retire d'un clic. */
 function renderActiveChips(id) {
@@ -406,7 +445,7 @@ function renderActiveChips(id) {
   inp.closest('.filter-box').classList.toggle('active', !!q);
   if (!q) { box.innerHTML = ''; return; }
   const O = parseQ(q);
-  box.innerHTML = O.map((g, gi) => g.map((c, ci) => `<button class="chip" data-rmc="${id}|${gi}|${ci}" title="${t('Effacer le filtre')}">${gi && !ci ? '<span class="tx-muted">OR</span> ' : ''}${c.f ? esc(c.f) + ' ' + esc(c.o === ':' ? '∋' : c.o) + ' ' : ''}<b>${esc(c.v)}</b> ✕</button>`).join('')).join('')
+  box.innerHTML = O.map((g, gi) => g.map((c, ci) => `<button class="chip${c.o === '<>' ? ' ex' : ''}" data-rmc="${id}|${gi}|${ci}" title="${t('Effacer le filtre')}">${gi && !ci ? '<span class="tx-muted">OR</span> ' : ''}${c.f ? esc(c.f) + ' ' + esc(c.o === ':' ? '∋' : c.o) + ' ' : ''}<b>${esc(c.v)}</b> ✕</button>`).join('')).join('')
     + `<button class="chip reset" data-clear="${id}">${t('Tout effacer')}</button>`;
 }
 const FILTER_RENDER = { aq: () => { pg('alr').page = 0; RENDER.alr(); }, df: () => { pg('dec').page = 0; RENDER.dec(); } };
@@ -629,11 +668,13 @@ document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.ma
 /* =====================================================================
    DÉCISIONS
    ===================================================================== */
-function decData() {
-  let R = filt(D.decisions.map(d => ({ ...d, ip: d.value, org: d.origin })), $('#df').value);
+/** Décisions avant filtre de requête (champs alignés sur ceux des alertes, doublons masqués si demandé). */
+function decBase() {
+  let R = D.decisions.map(d => ({ ...d, ip: d.value, org: d.origin }));
   if ($('#dh').checked) { const s = new Set(); R = R.filter(d => { const k = d.value + d.type; return s.has(k) ? false : (s.add(k), true); }); }
-  return sortBy(R, DEC_VAL, decSort);
+  return R;
 }
+const decData = () => sortBy(filt(decBase(), $('#df').value), DEC_VAL, decSort);
 PG_RENDER.dec = RENDER.dec = function renderDec() {
   const R = decData();
   $('#dn').textContent = R.length === D.decisions.length ? fmt(D.decisions.length) : fmt(R.length) + ' / ' + fmt(D.decisions.length);
@@ -641,6 +682,7 @@ PG_RENDER.dec = RENDER.dec = function renderDec() {
   const rows = pageSlice('dec', R).map(d => `<tr><td class="ip"><button class="row-link ip" data-ipd="${esc(d.value)}">${esc(d.value)}</button></td><td>${dtag(d)}</td><td>${esc(d.scenario)}</td><td>${esc(d.origin)}${d.ext ? ' <span class="badge sim">ext</span>' : ''}</td><td>${cc(d.cn)}</td><td>${fd(d.at)}</td><td title="${esc(d.duration)}">${fmtDur(d.duration)}</td><td class="n"><span class="row-actions"><button class="xs w" data-undec="${esc(d.id)}|${esc(d.value)}">${t('Débannir')}</button></span></td></tr>`).join('');
   $('#dt').innerHTML = head + (rows || `<tr class="empty-row"><td colspan="8">${t('Aucune décision')}</td></tr>`);
   $('#dtMore').innerHTML = pagerHtml('dec', R.length);
+  renderFacets('dec', R, decBase); syncHashSoon();
 };
 $('#dh').onchange = () => { pg('dec').page = 0; RENDER.dec(); };
 $('#bb').onclick = async () => {
@@ -660,9 +702,11 @@ const alrData = () => sortBy(filt(D.alerts, $('#aq').value), ALR_VAL, alrSort);
 PG_RENDER.alr = RENDER.alr = function renderALR() {
   const L = alrData();
   $('#ac').textContent = fmt(L.length) + ' ' + t('alerte(s)') + (L.length !== D.alerts.length ? ' / ' + fmt(D.alerts.length) : '');
-  $('#aqk').innerHTML = [['country', topN(L, a => a.cn, 5), 1], ['scenario', topN(L, a => a.scenario, 5), 0], ['machine', topN(L, a => a.m, 4), 0], ['origin', topN(L, a => a.org, 3), 0]]
-    .map(([f, r, fl]) => r.map(([k, v]) => `<button class="chip" data-qf="${f}|${esc(k)}" title="${t('Cliquer pour filtrer')}">${fl ? flagImg(k) + ' ' + esc(cname(k)) : esc(k)} <b>${fmt(v)}</b></button>`).join('')).join('');
-  if ($('#ag').checked) {
+  const grp = $('#ag').checked;
+  $('#alrTabN').textContent = fmt(L.length); $('#alrTabIpN').textContent = fmt(new Set(L.map(a => a.ip)).size);
+  $('#alrTabList').setAttribute('aria-selected', String(!grp)); $('#alrTabIp').setAttribute('aria-selected', String(grp));
+  renderFacets('alr', L, () => D.alerts); syncRangeChips(); syncHashSoon();
+  if (grp) {
     const g = {};
     L.forEach(a => { const x = g[a.ip] = g[a.ip] || { ip: a.ip, cn: a.cn, as: a.as, n: 0, sc: new Set(), at: a.at }; x.n++; x.sc.add(a.scenario); if (Date.parse(a.at) > Date.parse(x.at)) x.at = a.at; });
     const G = sortBy(Object.values(g), GRP_VAL, GRP_VAL[alrSort.k] ? alrSort : { k: 'n', d: -1 });
@@ -678,6 +722,11 @@ PG_RENDER.alr = RENDER.alr = function renderALR() {
   }
 };
 $('#ag').onchange = () => { pg('alr').page = 0; RENDER.alr(); };
+/* Onglets « Alertes / Grouper par IP » (pilotent la case #ag, conservée comme source de vérité) */
+document.addEventListener('click', e => { const b = e.target.closest('[data-agv]'); if (!b) return; const g = b.dataset.agv === '1'; if ($('#ag').checked !== g) { $('#ag').checked = g; $('#ag').onchange(); } });
+/* Sélecteur de période (puces) : reflète et pilote la période globale #rg */
+function syncRangeChips() { $$('#alrRange [data-rgv]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.rgv === $('#rg').value))); }
+document.addEventListener('click', e => { const b = e.target.closest('[data-rgv]'); if (!b || $('#rg').value === b.dataset.rgv) return; $('#rg').value = b.dataset.rgv; $('#rg').dispatchEvent(new Event('change')); syncRangeChips(); syncHashSoon(); });
 document.addEventListener('click', e => {
   const c = e.target.closest('[data-qf]'); if (!c) return;
   const i = c.dataset.qf.indexOf('|'), f = c.dataset.qf.slice(0, i), v = c.dataset.qf.slice(i + 1), cur = $('#aq').value.trim();
@@ -686,23 +735,301 @@ document.addEventListener('click', e => {
 $('#alrExport').onclick = () => downloadCsv('alerts-' + stamp() + '.csv', ['#', t('Date'), t('Scénario'), 'IP', t('Pays'), 'AS', t('Machine'), t('Origine'), t('Déc.'), t('Simulé')], alrData().map(a => [a.id, a.at, a.scenario, a.ip, cname(a.cn), a.as, a.m, a.org, a.dec, a.sim ? 'yes' : 'no']));
 $('#alrExportJ').onclick = () => download('alerts-' + stamp() + '.json', 'application/json', JSON.stringify(alrData(), null, 1));
 
-/* Filtres sauvegardés (serveur) */
-LOADERS.sf = { ttl: 60000, fetch: () => api('GET', '/api/filters'), render() {
-  const SF = this.data || [], cur = $('#aqf').value;
-  $('#aqf').innerHTML = `<option value="">${t('Filtres sauvegardés…')}</option>` + SF.map((f, i) => `<option value="${i}">${esc(f.name)}</option>`).join('');
-  if (cur && SF[+cur]) $('#aqf').value = cur;
-} };
-$('#aqf').onchange = e => { const f = (LOADERS.sf.data || [])[e.target.value]; if (f) setFilter('aq', f.q); };
-$('#aqs').onclick = async () => {
-  if (!$('#aq').value.trim()) { $('#aq').focus(); return; }
-  const name = await promptDlg({ title: t('★ Sauver ce filtre'), label: t('Nom du filtre') }); if (!name) return;
-  try { LOADERS.sf.data = await api('POST', '/api/filters', { name, q: $('#aq').value }); LOADERS.sf.render(); toast(t('Filtre sauvegardé')); } catch (e) { fail(e); }
+/* =====================================================================
+   VISUALISEUR À FACETTES (Alertes, Décisions)
+   Chaque valeur : clic = inclure (champ=valeur, une seule par champ), « − » = exclure (champ<>valeur).
+   Comptes « à facettes » : pour chaque champ, la liste est filtrée par toutes les conditions sauf celles
+   portant sur ce champ, ce qui permet de basculer d'une valeur à l'autre sans vider le filtre.
+   ===================================================================== */
+const FACETS = {
+  alr: { inp: 'aq', el: '#alrFacets', defs: [
+    ['ip', 'IP source', a => a.ip, 'ip'], ['as', 'AS source', a => a.as], ['country', 'Pays', a => a.cn, 'cc'],
+    ['scenario', 'Scénarios', a => a.scenario], ['machine', 'Machines', a => a.m], ['origin', 'Origine', a => a.org]] },
+  dec: { inp: 'df', el: '#decFacets', defs: [
+    ['type', 'Type', d => d.type, 'type'], ['origin', 'Origine', d => d.origin], ['scenario', 'Scénarios', d => d.scenario],
+    ['country', 'Pays', d => d.cn, 'cc'], ['as', 'AS source', d => d.as]] },
 };
-$('#aqd').onclick = async () => {
-  const i = $('#aqf').value, f = i === '' ? null : (LOADERS.sf.data || [])[+i]; if (!f) return;
-  if (!await confirmDlg({ title: t('Supprimer le filtre ?'), target: [[t('Nom'), f.name], [t('Filtre'), f.q]], ok: t('Supprimer'), danger: true })) return;
-  try { LOADERS.sf.data = await api('DELETE', '/api/filters?name=' + encodeURIComponent(f.name)); LOADERS.sf.render(); toast(t('Filtre supprimé')); } catch (e) { fail(e); }
+const FMORE = new Set();                 // facettes dépliées (« vue|champ »)
+const FACET_N = 6, FACET_MAX = 25;
+function facetLabel(kind, v) {
+  if (kind === 'cc') return `${flagImg(v)}<span>${esc(cname(v))}</span>`;
+  if (kind === 'ip') return `<span class="ip">${esc(v)}</span>`;
+  if (kind === 'type') return `<span class="badge ${esc(String(v).toLowerCase())}">${esc(v)}</span>`;
+  return `<span>${esc(v)}</span>`;
+}
+function renderFacets(view, L, base) {
+  const F = FACETS[view], box = $(F.el); if (!box) return;
+  const O = parseQ($('#' + F.inp).value || '');
+  let B;
+  box.innerHTML = F.defs.map(([f, title, get, kind]) => {
+    const m = new Map();
+    const others = O.map(g => g.filter(c => c.f !== f));
+    const src = others.some((g, i) => g.length !== O[i].length) ? filtO(B ??= base(), others) : L;
+    for (const a of src) { const k = get(a); if (k !== undefined && k !== null && k !== '') m.set(k, (m.get(k) || 0) + 1); }
+    const conds = O.flat().filter(c => c.f === f && (c.o === '=' || c.o === '<>'));
+    const st = v => { const x = String(v).toLowerCase(); const c = conds.find(c => c.v === x); return c ? (c.o === '=' ? 'in' : 'ex') : ''; };
+    const all = [...m.entries()].sort((a, b) => b[1] - a[1]);
+    const open = FMORE.has(view + '|' + f), shown = all.slice(0, open ? FACET_MAX : FACET_N);
+    for (const e of all) if (st(e[0]) && !shown.includes(e)) shown.push(e);                       // valeur active hors du top
+    for (const c of conds) if (c.o === '<>' && !shown.some(([k]) => String(k).toLowerCase() === c.v)) shown.push([c.v, 0]);  // valeur exclue (absente des résultats)
+    const mx = all[0]?.[1] || 1;
+    const rows = shown.map(([v, n]) => {
+      const s_ = st(v), lbl = kind === 'cc' ? cname(v) : String(v);
+      return `<li class="fv ${s_}"><button class="fv-main" data-fx="${view}|${f}|in|${esc(v)}" aria-pressed="${s_ === 'in'}" title="${esc((s_ === 'in' ? t('Retirer le filtre') : t('Inclure')) + ' : ' + lbl)}"><span class="fv-ck" aria-hidden="true">${s_ === 'ex' ? '−' : '✓'}</span><span class="fv-lbl">${facetLabel(kind, v)}</span><span class="fv-n">${n ? fmt(n) : '–'}</span>${n ? `<i style="--p:${Math.max(n / mx, .02).toFixed(3)}"></i>` : ''}</button><button class="fv-ex" data-fx="${view}|${f}|ex|${esc(v)}" aria-pressed="${s_ === 'ex'}" aria-label="${esc(t('Exclure') + ' ' + lbl)}" title="${esc((s_ === 'ex' ? t('Retirer l\'exclusion') : t('Exclure')) + ' : ' + lbl)}">−</button></li>`;
+    }).join('');
+    const more = all.length > FACET_N ? `<button class="facet-more" data-fmore="${view}|${f}" aria-expanded="${open}">${open ? t('Afficher moins') : t('Afficher plus') + ` (${fmt(Math.min(all.length, FACET_MAX) - FACET_N)})`}</button>` : '';
+    return `<div class="facet" data-facet="${f}"><div class="facet-h"><span>${t(title)}</span><small>${fmt(all.length)}</small></div><ul>${rows || `<li class="facet-empty">${t('Aucune donnée')}</li>`}</ul>${more}</div>`;
+  }).join('');
+}
+/** Inclut / exclut une valeur dans la requête de la vue (appliqué à chaque groupe OR). */
+function facetToggle(view, f, mode, v) {
+  const id = FACETS[view].inp, O = parseQ($('#' + id).value || ''), x = String(v).toLowerCase(), op = mode === 'in' ? '=' : '<>';
+  const had = O.some(g => g.some(c => c.f === f && c.o === op && c.v === x));
+  for (const g of O) {
+    for (let i = g.length - 1; i >= 0; i--) { const c = g[i]; if (c.f === f && (c.v === x || (!had && op === '=' && c.o === '='))) g.splice(i, 1); }
+    if (!had) g.push({ f, o: op, v: x });
+  }
+  setFilter(id, serQ(O));
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-fx]');
+  if (b) { const p = b.dataset.fx.split('|'); facetToggle(p[0], p[1], p[2], p.slice(3).join('|')); return; }
+  const m = e.target.closest('[data-fmore]');
+  if (m) { const k = m.dataset.fmore; FMORE.has(k) ? FMORE.delete(k) : FMORE.add(k); RENDER[k.split('|')[0]](); $(`[data-fmore="${k}"]`)?.focus(); }
+});
+/* Sur petit écran, le visualiseur est replié par défaut. */
+if (innerWidth < 1181) $$('details.facets').forEach(d => { d.open = false; });
+
+/* =====================================================================
+   ÉTAT DES VUES FILTRABLES : lecture / application (vues enregistrées + liens partageables)
+   hash : #<vue>?q=<requête>&<clé courte>=<valeur>… ; opts enregistrées avec des clés lisibles.
+   ===================================================================== */
+const bool = v => v === true || v === 1 || v === '1' || v === 'true';
+const hasOpt = (sel, v) => [...$(sel).options].some(o => o.value === String(v));
+const rgLabel = h => ({ 1: '1 h', 6: '6 h', 24: '24 h', 48: '48 h', 168: t('7 j'), 720: t('30 j') }[h] || h + ' h');
+const SVIEW = {
+  alr: {
+    keys: { g: 'groupByIp', r: 'range' },
+    get: () => ({ q: $('#aq').value.trim(), opts: { groupByIp: $('#ag').checked, range: $('#rg').value } }),
+    empty: () => !$('#aq').value.trim(),
+    set(q, o) {
+      $('#aq').value = q || ''; renderActiveChips('aq');
+      if ('groupByIp' in o) $('#ag').checked = bool(o.groupByIp);
+      if (o.range != null && String(o.range) !== $('#rg').value && hasOpt('#rg', o.range)) { $('#rg').value = String(o.range); if (started) $('#rg').dispatchEvent(new Event('change')); }
+      pg('alr').page = 0; dirty.add('alr'); if (tab === 'alr') renderActive();
+    },
+    sum: o => [o.groupByIp != null && bool(o.groupByIp) ? t('Groupé par IP') : '', o.range ? rgLabel(o.range) : ''],
+  },
+  dec: {
+    keys: { dh: 'hideDup' },
+    get: () => ({ q: $('#df').value.trim(), opts: { hideDup: $('#dh').checked } }),
+    empty: () => !$('#df').value.trim(),
+    set(q, o) { $('#df').value = q || ''; renderActiveChips('df'); if ('hideDup' in o) $('#dh').checked = bool(o.hideDup); pg('dec').page = 0; dirty.add('dec'); if (tab === 'dec') renderActive(); },
+    sum: o => [bool(o.hideDup) ? t('Sans doublons') : ''],
+  },
+  map: {
+    keys: { p: 'period', c: 'country', arc: 'arcInfo' },
+    get: () => ({ q: $('#mq').value.trim(), opts: { period: $('#mapRange').value, country: MAP.cf || '', arcInfo: $('#arcInfo').checked } }),
+    empty: () => !$('#mq').value.trim() && !MAP.cf,
+    set(q, o) {
+      $('#mq').value = q || '';
+      if (o.period != null && hasOpt('#mapRange', o.period)) { $('#mapRange').value = String(o.period); ls.set('mapRange', $('#mapRange').value); }
+      if ('country' in o) MAP.cf = /^[A-Za-z]{2}$/.test(o.country || '') ? String(o.country).toUpperCase() : '';
+      if ('arcInfo' in o) { $('#arcInfo').checked = bool(o.arcInfo); ls.set('arcInfo', $('#arcInfo').checked ? '1' : '0'); }
+      pg('map').page = 0; dirty.add('map'); if (tab === 'map') renderMap();
+    },
+    sum: o => [o.period && o.period !== '0' ? rgLabel(o.period) : '', o.country ? cname(o.country) : '', o.arcInfo != null && !bool(o.arcInfo) ? t('Sans infobulles') : ''],
+  },
+  hs: {
+    keys: { r: 'range' },
+    get: () => ({ q: '', opts: { range: $('#hr').value } }),
+    empty: () => true,
+    set(q, o) { if (o.range != null && hasOpt('#hr', o.range)) $('#hr').value = String(o.range); if (tab === 'hs' && LOADERS.hs.data) renderHS(); },
+    sum: o => [o.range ? o.range + ' ' + t('jours') : ''],
+  },
 };
+/** Paramètres de hash d'une vue (seulement ce qui diffère des valeurs par défaut, sauf la période). */
+function viewParams(v) {
+  const S = SVIEW[v]; if (!S) return '';
+  const { q, opts } = S.get(), p = new URLSearchParams();
+  if (q) p.set('q', q);
+  for (const [k, name] of Object.entries(S.keys)) {
+    const val = opts[name];
+    if (typeof val === 'boolean') { if (val !== (name === 'arcInfo')) p.set(k, val ? '1' : '0'); }
+    else if (val !== '' && val != null && !(name === 'period' && val === '0')) p.set(k, String(val));
+  }
+  return p.toString();
+}
+function hashFor(v) { const p = viewParams(v); return '#' + v + (p ? '?' + p : ''); }
+let started = false, hashT;
+function syncHash() {
+  if (!started) return;
+  const h = hashFor(tab);
+  if (location.hash !== h) { try { history.replaceState(null, '', h); } catch {} }
+  svRenderBtn(tab);
+}
+const syncHashSoon = () => { clearTimeout(hashT); hashT = setTimeout(syncHash, 120); };
+/** Lit « #vue?… » ; renvoie { v, q, opts, explicit } ou null. */
+function parseHash(h = location.hash) {
+  const m = /^#([a-z][a-z0-9-]{1,30})(?:\?(.*))?$/.exec(h || ''); if (!m || !TABS.includes(m[1])) return null;
+  const v = m[1], S = SVIEW[v], p = new URLSearchParams(m[2] || ''), opts = {};
+  if (S) for (const [k, name] of Object.entries(S.keys)) if (p.has(k)) opts[name] = p.get(k);
+  return { v, q: p.get('q') || '', opts, explicit: !!(S && m[2]) };
+}
+function applyHash(startup) {
+  const H = parseHash(); if (!H) return false;
+  if (H.explicit) { SV.fromUrl.add(H.v); SVIEW[H.v].set(H.q, H.opts); }
+  if (startup || tab !== H.v) go(H.v); else syncHash();
+  return true;
+}
+addEventListener('hashchange', () => { if (applyHash()) closePops(); });
+
+/* =====================================================================
+   VUES ENREGISTRÉES (filtres sauvegardés côté serveur, par vue)
+   API : GET /api/filters?view=… · POST /api/filters {name, view, q, opts, isDefault} · DELETE /api/filters?name=…&view=…
+   Compatibilité : une réponse contenant toutes les vues (ou des filtres sans « view » = alr) est filtrée ici.
+   ===================================================================== */
+const SV = { list: {}, at: {}, p: {}, defDone: new Set(), fromUrl: new Set() };
+const svNorm = (v, r) => (Array.isArray(r) ? r : Array.isArray(r?.filters) ? r.filters : []).filter(f => f && (f.view || 'alr') === v);
+function svLoad(v, force) {
+  if (!force && SV.list[v] && Date.now() - SV.at[v] < 60000) return Promise.resolve(SV.list[v]);
+  if (SV.p[v]) return SV.p[v];
+  return (SV.p[v] = api('GET', '/api/filters?view=' + v).then(r => { SV.list[v] = svNorm(v, r); SV.at[v] = Date.now(); svRenderBtn(v); return SV.list[v]; }).finally(() => { SV.p[v] = null; }));
+}
+const svSet = (v, r) => { SV.list[v] = svNorm(v, r); SV.at[v] = Date.now(); svRenderBtn(v); svRenderPop(v); };
+/** Nom de la vue enregistrée qui correspond exactement à l'état courant. */
+function svMatch(v) {
+  const S = SVIEW[v], L = SV.list[v]; if (!S || !L) return null;
+  const { q, opts } = S.get();
+  const same = (x, cur) => (typeof cur === 'boolean' ? bool(x) === cur : String(x ?? '') === String(cur ?? ''));
+  return L.find(f => (f.q || '').trim() === q && Object.entries(f.opts || {}).every(([k, x]) => !(k in opts) || same(x, opts[k])))?.name || null;
+}
+function svSummary(v, f) {
+  const parts = [(f.q || '').trim(), ...(SVIEW[v]?.sum(f.opts || {}) || [])].filter(Boolean);
+  return parts.join(' · ') || t('(aucun filtre)');
+}
+function svRenderBtn(v) {
+  const box = $(`.sv[data-sv="${v}"]`); if (!box) return;
+  if (!box.firstChild) {
+    box.innerHTML = `<button class="sv-btn" id="svb-${v}" data-svb="${v}" aria-haspopup="true" aria-expanded="false" aria-controls="svp-${v}">${ICO.bookmark}<span>${t('Vues enregistrées')}</span><span class="sv-cur"></span><span class="tab-count"></span>${ICO.chev}</button><div class="pop sv-pop hide" id="svp-${v}" role="dialog" aria-label="${t('Vues enregistrées')}"></div>`;
+  }
+  const L = SV.list[v], cur = svMatch(v);
+  box.querySelector('.sv-btn>span').textContent = t('Vues enregistrées');
+  box.querySelector('.sv-cur').textContent = cur || '';
+  box.querySelector('.tab-count').textContent = L?.length ? fmt(L.length) : '';
+}
+function svRenderPop(v) {
+  const p = $('#svp-' + v); if (!p) return;
+  const L = SV.list[v], cur = svMatch(v);
+  const rows = !L ? `<div class="sv-empty">${t('Chargement…')}</div>` : L.length ? L.map((f, i) => `<div class="sv-row${f.name === cur ? ' cur' : ''}">
+      <button class="sv-apply" data-svapply="${v}|${i}" title="${t('Appliquer')}"><b><span style="overflow:hidden;text-overflow:ellipsis">${esc(f.name)}</span>${f.isDefault ? `<span class="sv-def">${t('par défaut')}</span>` : ''}</b><small>${esc(svSummary(v, f))}</small></button>
+      <button class="sv-act star w" data-svdef="${v}|${i}" aria-pressed="${!!f.isDefault}" title="${t(f.isDefault ? 'Retirer le statut par défaut' : 'Définir par défaut')}" aria-label="${esc(t(f.isDefault ? 'Retirer le statut par défaut' : 'Définir par défaut') + ' : ' + f.name)}">${ICO.star}</button>
+      <button class="sv-act w" data-svren="${v}|${i}" title="${t('Renommer')}" aria-label="${esc(t('Renommer') + ' : ' + f.name)}">${ICO.edit}</button>
+      <button class="sv-act del w" data-svdel="${v}|${i}" title="${t('Supprimer')}" aria-label="${esc(t('Supprimer') + ' : ' + f.name)}">${ICO.trash}</button></div>`).join('')
+    : `<div class="sv-empty">${t('Aucune vue enregistrée. Filtrez la page puis enregistrez la vue pour la retrouver en un clic.')}</div>`;
+  p.innerHTML = `<div class="sv-pop-h"><span>${t('Vues enregistrées')}</span><span class="tab-count">${L?.length ? fmt(L.length) : ''}</span></div><div class="sv-list">${rows}</div>
+    <div class="sv-foot"><button class="on w" data-svsave="${v}">${ICO.bookmark}${t('Enregistrer la vue…')}</button><button data-svlink="${v}">${ICO.link}${t('Copier le lien')}</button></div>`;
+}
+/** Applique la vue par défaut à la première ouverture de la page (si aucun filtre explicite). */
+function svDefault(v) {
+  if (!SVIEW[v] || SV.defDone.has(v)) return;
+  SV.defDone.add(v);
+  svLoad(v).then(L => {
+    if (SV.fromUrl.has(v) || !SVIEW[v].empty()) return;
+    const f = L.find(x => x.isDefault); if (!f) return;
+    SVIEW[v].set(f.q || '', f.opts || {}); if (tab === v) syncHash();
+  }).catch(() => {});
+}
+function svApply(v, f) {
+  SVIEW[v].set(f.q || '', f.opts || {}); closePops(); syncHash();
+  toast(t('Vue appliquée') + ' : ' + f.name);
+}
+function svSaveDlg(v) {
+  const S = SVIEW[v], cur = S.get(), L = SV.list[v] || [], name0 = svMatch(v) || '';
+  const def0 = !!L.find(f => f.name === name0)?.isDefault;
+  closePops();
+  openModal(`<h3 id="mdTitle">${ICO.bookmark} ${t('Enregistrer la vue')}</h3><form id="svForm" class="form-grid">
+    <div class="field"><label for="svName">${t('Nom')}</label><input id="svName" value="${esc(name0)}" maxlength="60" autocomplete="off" list="svNames" autofocus required><datalist id="svNames">${L.map(f => `<option value="${esc(f.name)}">`).join('')}</datalist></div>
+    <label class="check"><input type="checkbox" id="svDef" ${def0 ? 'checked' : ''}> ${t('Appliquer par défaut à l\'ouverture de la page')}</label>
+    <div class="field"><label>${t('Contenu de la vue')}</label><div class="sv-sum">${esc(svSummary(v, cur))}</div></div>
+    <p class="help" id="svHelp" style="margin:0"></p>
+    <div class="md-actions"><button type="button" data-md="no">${t('Annuler')}</button><button type="submit" class="on" id="svOk">${t('Enregistrer')}</button></div></form>`, { size: 'sm' });
+  const upd = () => { const ex = L.some(f => f.name === $('#svName').value.trim()); $('#svOk').textContent = t(ex ? 'Remplacer' : 'Enregistrer'); $('#svHelp').textContent = ex ? t('Une vue porte déjà ce nom : elle sera remplacée.') : ''; };
+  $('#svName').addEventListener('input', upd); upd();
+  $('#svForm').onsubmit = async e => {
+    e.preventDefault();
+    const name = $('#svName').value.trim(); if (!name) return;
+    const btn = $('#svOk'); btn.disabled = true;
+    try { svSet(v, await api('POST', '/api/filters', { name, view: v, q: cur.q, opts: cur.opts, isDefault: $('#svDef').checked })); closeModal(true); toast(t('Vue enregistrée') + ' : ' + name); }
+    catch (x) { fail(x); btn.disabled = false; }
+  };
+}
+document.addEventListener('click', async e => {
+  const b = e.target.closest('[data-svapply],[data-svdef],[data-svren],[data-svdel],[data-svsave],[data-svlink]'); if (!b) return;
+  const [key, val] = Object.entries(b.dataset)[0], [v, i] = val.split('|'), f = (SV.list[v] || [])[+i];
+  if (key === 'svsave') return svSaveDlg(v);
+  if (key === 'svlink') { closePops(); return copyText(location.origin + location.pathname + hashFor(v)); }
+  if (!f) return;
+  if (key === 'svapply') return svApply(v, f);
+  try {
+    if (key === 'svdef') svSet(v, await api('POST', '/api/filters', { ...f, view: v, isDefault: !f.isDefault }));
+    else if (key === 'svren') {
+      closePops();
+      const n = await promptDlg({ title: t('Renommer la vue'), label: t('Nouveau nom'), value: f.name }); if (!n || n === f.name) return;
+      await api('POST', '/api/filters', { ...f, view: v, name: n });
+      svSet(v, await api('DELETE', '/api/filters?name=' + encodeURIComponent(f.name) + '&view=' + v)); toast(t('Vue renommée') + ' : ' + n);
+    } else if (key === 'svdel') {
+      closePops();
+      if (!await confirmDlg({ title: t('Supprimer la vue enregistrée ?'), target: [[t('Nom'), f.name], [t('Filtre'), svSummary(v, f)]], ok: t('Supprimer'), danger: true })) return;
+      svSet(v, await api('DELETE', '/api/filters?name=' + encodeURIComponent(f.name) + '&view=' + v)); toast(t('Vue supprimée') + ' : ' + f.name);
+    }
+  } catch (x) { fail(x); }
+});
+
+/* =====================================================================
+   MENUS CONTEXTUELS (vues enregistrées, menu utilisateur)
+   ===================================================================== */
+function closePops(focusBtn) {
+  const open = $$('.pop:not(.hide)'); if (!open.length) return false;
+  open.forEach(p => { p.classList.add('hide'); const b = $(`[aria-controls="${p.id}"]`); b?.setAttribute('aria-expanded', 'false'); if (focusBtn) b?.focus(); });
+  return true;
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('[aria-haspopup][aria-controls]');
+  if (b) {
+    const p = $('#' + b.getAttribute('aria-controls')), was = p && !p.classList.contains('hide');
+    closePops(); if (!p || was) return;
+    if (b.dataset.svb) { svRenderPop(b.dataset.svb); svLoad(b.dataset.svb, true).then(() => svRenderPop(b.dataset.svb)).catch(fail); }
+    p.classList.remove('hide'); b.setAttribute('aria-expanded', 'true');
+    p.querySelector('button')?.focus({ preventScroll: true });
+    return;
+  }
+  if (!e.target.closest('.pop') || e.target.closest('.pop [data-t]')) closePops();
+});
+
+/* =====================================================================
+   RECHERCHE GLOBALE (barre supérieure) et compteurs de navigation
+   ===================================================================== */
+$('#gsForm').onsubmit = e => {
+  e.preventDefault();
+  const v = $('#gs').value.trim(); if (!v) return;
+  if (/^[0-9a-f.:]+(\/\d{1,3})?$/i.test(v) && /[.:]/.test(v) && /\d/.test(v)) ipDlg(v);
+  else crossFilter('alr', v);
+  $('#gs').value = ''; $('#gs').blur();
+};
+document.addEventListener('keydown', e => {
+  if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || mdOpen()) return;
+  if (e.target.closest?.('input,select,textarea,[contenteditable]')) return;
+  const g = $('#gs'); if (g.offsetParent === null) return;
+  e.preventDefault(); g.focus();
+});
+function navCounts() {
+  let cf; try { cf = new Intl.NumberFormat(LOC(), { notation: 'compact', maximumFractionDigits: 1 }); } catch { cf = { format: fmt }; }
+  $('#ncAlr').textContent = D.alerts?.length ? cf.format(D.alerts.length) : '';
+  $('#ncDec').textContent = D.decisions?.length ? cf.format(D.decisions.length) : '';
+  $('#ncAlr').title = fmt(D.alerts?.length || 0) + ' ' + t('alertes');
+  $('#ncDec').title = fmt(D.decisions?.length || 0) + ' ' + t('Décisions actives').toLowerCase();
+}
 
 /* =====================================================================
    CARTE : choroplèthe, arcs interactifs, tableau des attaques
@@ -888,6 +1215,7 @@ function renderMapTable() {
     <td class="n"><span class="row-actions"><button class="xs" data-ipd="${esc(x.ip)}">${t('Inspecter')}</button>${x.banned ? `<button class="xs w" data-unip="${esc(x.ip)}">${t('Débannir')}</button>` : `<button class="xs red w" data-qban="${esc(x.ip)}">ban</button>`}</span></td></tr>`).join('');
   $('#mapT').innerHTML = `<tr><th>IP</th><th>${t('Pays')}</th><th>AS</th><th>${t('Scénario')}</th><th>${t('Catégorie')}</th><th class="n">${t('Alertes')}</th><th>${t('Dernière vue')}</th><th></th></tr>` + (rows || `<tr class="empty-row"><td colspan="8">${t('Aucune alerte')}</td></tr>`);
   $('#mapPg').innerHTML = pagerHtml('map', R.length);
+  syncHashSoon();
 }
 document.addEventListener('click', async e => {
   const u = e.target.closest('[data-unip]'); if (!u) return;
@@ -899,7 +1227,7 @@ let mqT; $('#mq').addEventListener('input', () => { clearTimeout(mqT); mqT = set
 $('#mapRange').value = ls.get('mapRange', '0');
 $('#mapRange').onchange = () => { ls.set('mapRange', $('#mapRange').value); renderMap(); };
 $('#arcInfo').checked = ls.get('arcInfo', '1') === '1';
-$('#arcInfo').onchange = e => ls.set('arcInfo', e.target.checked ? '1' : '0');
+$('#arcInfo').onchange = e => { ls.set('arcInfo', e.target.checked ? '1' : '0'); syncHashSoon(); };
 RENDER.map = renderMap;
 
 /* =====================================================================
@@ -975,7 +1303,7 @@ function renderMT() {
    STATISTIQUES HISTORIQUES
    ===================================================================== */
 LOADERS.hs = { ttl: 60000, fetch: () => api('GET', '/api/history'), skeleton() { $('#hc').innerHTML = `<div class="c empty">${t('Chargement…')}</div>`; }, render: () => renderHS() };
-$('#hr').onchange = () => renderHS();
+$('#hr').onchange = () => { renderHS(); syncHashSoon(); };
 function renderHS() {
   const DH = LOADERS.hs.data?.days || {};
   const N = +$('#hr').value, dk = i => new Date(Date.now() - i * 864e5).toISOString().slice(0, 10), cur = [...Array(N)].map((_, i) => dk(N - 1 - i)), prev = [...Array(N)].map((_, i) => dk(2 * N - 1 - i));
@@ -989,6 +1317,7 @@ function renderHS() {
     <div class="c stat"><div class="kpi-label">${t('Couverture')}</div><div class="kpi-value">${C.n ? Math.round(C.dec / C.n * 100) : 0} %</div><div class="stat-foot">${fmt(C.n - C.dec)} ${t('alertes sans décision')}</div></div></div>
     <div class="c"><h3>${t('Activité par jour')}</h3><div id="hsChart" class="chart-wrap"></div></div>
     <div class="grid g2">${list('Top IPs', top10(C.ips), { ban: true, fmt: k => `<span class="ip">${esc(k)}</span>` })}${list('Récidivistes (≥ 3 jours)', rec, { ban: true, fmt: k => `<span class="ip">${esc(k)}</span>` })}${list('Top scénarios', top10(C.sc))}${list('Top pays', top10(C.cn), { fmt: cc })}${list('Top AS', top10(C.as))}${list('Top machines', top10(C.m))}${list('Machines silencieuses (actives période préc.)', quiet)}</div>`;
+  syncHashSoon();
   barChart($('#hsChart'), cur.map(k => DH[k]?.n || 0), { cls: 'amber', aria: t('Activité par jour'), label: i => new Date(cur[i] + 'T12:00:00Z').toLocaleDateString(DTL(), { weekday: 'short', day: 'numeric', month: 'short' }) });
 }
 
@@ -1093,7 +1422,7 @@ $('#srvRefresh').onclick = () => loadSettings(true);
 $('#lang').value = I18N.lang;
 $('#lang').onchange = e => {
   I18N.setLang(e.target.value);
-  $('#pageTitle').textContent = t(TITLES[tab]); document.title = t(TITLES[tab]) + ' · CrowdSec UI';
+  updateHeader(); navCounts(); Object.keys(SVIEW).forEach(svRenderBtn);
   DATA_VIEWS.forEach(v => dirty.add(v));
   if (DATA_VIEWS.includes(tab)) { if (tab === 'map') renderMap(); else renderActive(); }
   for (const k in LOADERS) if (LOADERS[k].data !== undefined) LOADERS[k].render();
@@ -1109,28 +1438,46 @@ $('#lang').onchange = e => {
    Un module s'enregistre de façon synchrone au chargement du script ; le démarrage
    a lieu ensuite, sur DOMContentLoaded, pour que ses vues et ses textes soient pris en compte.
    ===================================================================== */
+/** Groupes de navigation (clés stables) et alias rétro-compatibles. */
+const NAV_GROUPS = ['overview', 'threats', 'engine', 'config'];
+const GROUP_ALIAS = { monitor: 'engine', surveillance: 'engine', security: 'engine', 'security-engine': 'engine', configuration: 'config', menaces: 'threats', overview: 'overview' };
+/** Libellé de groupe existant, ou créé (avant « Configuration ») pour une clé inconnue. */
+function navGroup(key, title) {
+  let g = $(`.nav .nav-group[data-group="${key}"]`);
+  if (g) return g;
+  g = document.createElement('p'); g.className = 'nav-group'; g.dataset.group = key; g.textContent = title || key;
+  const cfg = $('.nav .nav-group[data-group="config"]');
+  if (cfg && key !== 'config') cfg.before(g); else $('.nav').appendChild(g);
+  return g;
+}
 /**
  * Enregistre une nouvelle vue : bouton dans la barre latérale, section, titre, chargeur avec cache.
- * @param {object} v { id, title (texte source FR), group: 'monitor'|'config', icon (clé ICO ou SVG), html,
- *                     loader?: { ttl, fetch(), render(), skeleton?() }, onShow?() , after?: id de la vue après laquelle insérer }
+ * @param {object} v { id, title (texte source FR), group: 'overview'|'threats'|'engine'|'config' (alias : 'monitor' = 'engine'),
+ *                     icon (clé ICO ou SVG), html, desc? (description FR sous le titre), actions? (HTML des actions d'en-tête),
+ *                     groupTitle? (libellé si le groupe n'existe pas), loader?: { ttl, fetch(), render(), skeleton?() }, onShow?(),
+ *                     after?: id de la vue après laquelle insérer, before?: id de la vue avant laquelle insérer }
  */
 function registerView(v) {
   if (!/^[a-z][a-z0-9-]{1,30}$/.test(v.id) || TITLES[v.id]) throw new Error('registerView: id invalide ou déjà pris : ' + v.id);
   TITLES[v.id] = v.title; TABS.push(v.id);
+  if (v.desc) DESCS[v.id] = v.desc;
   if (v.loader) LOADERS[v.id] = v.loader;
   if (v.onShow) VIEW_HOOKS[v.id] = { onShow: v.onShow };
   const sec = document.createElement('section');
   sec.id = v.id; sec.className = 'stack hide'; sec.innerHTML = v.html || '';
   $('#content').appendChild(sec);
+  if (v.actions) { const pa = document.createElement('div'); pa.className = 'pa hide'; pa.dataset.pa = v.id; pa.innerHTML = v.actions; $('#pageActions').appendChild(pa); pa.querySelectorAll('[data-ico]').forEach(el => { el.innerHTML = ICO[el.dataset.ico] || ''; }); }
   const btn = document.createElement('button');
   btn.dataset.t = v.id; btn.className = 'nav-item';
   btn.innerHTML = `<span class="nav-ico">${ICO[v.icon] || v.icon || ''}</span><span>${esc(v.title)}</span>`;
-  const after = v.after && $(`.nav [data-t="${v.after}"]`);
+  const after = v.after && $(`.nav [data-t="${v.after}"]`), before = v.before && $(`.nav [data-t="${v.before}"]`);
   if (after) after.after(btn);
+  else if (before) before.before(btn);
   else {
-    const groups = $$('.nav .nav-group');
-    const anchor = v.group === 'config' ? null : groups[1];          // fin de « Surveillance » = avant « Configuration »
-    anchor ? anchor.before(btn) : $('.nav').appendChild(btn);
+    const key = GROUP_ALIAS[v.group] || v.group || 'engine';
+    let last = navGroup(key, v.groupTitle);
+    for (let n = last.nextElementSibling; n && !n.classList.contains('nav-group'); n = n.nextElementSibling) last = n;
+    last.after(btn);
   }
   sec.querySelectorAll('[data-ico]').forEach(el => { el.innerHTML = ICO[el.dataset.ico] || ''; });
   return sec;
@@ -1140,6 +1487,8 @@ window.CSUI = Object.freeze({
   confirmDlg, promptDlg, openModal, closeModal, banDlg, ipDlg, showAlert, copyText,
   cc, cname, flagImg, ccOf, cat, COL, ICO, list, topN, barChart, pagerHtml, pageSlice, pg, PG_RENDER,
   onData: f => DATA_LISTENERS.push(f), get data() { return D; }, get tab() { return tab; }, ls,
+  // v3 (ajouts) : groupes de navigation, langage de requête, en-tête de page
+  groups: NAV_GROUPS, parseQ, serQ, filt, closePops, updateHeader,
 });
 
 /* =====================================================================
@@ -1150,9 +1499,12 @@ I18N.capture(); I18N.apply();
 $('#thSel').value = ls.get('th', 'dark'); applyTheme();
 $('#ext').checked = ls.get('ext', '0') === '1';
 $('#ext').onchange = e => { ls.set('ext', e.target.checked ? '1' : '0'); paintSnapshot(); load(); };
-$('#rg').onchange = () => { paintSnapshot(); load(); };
+$('#rg').onchange = () => { syncRangeChips(); paintSnapshot(); load(); syncHashSoon(); };
 $('#rf').onclick = () => { load(); loadHealth(); if (LOADERS[tab]) ensure(tab, true); if (tab === 'st') loadSettings(true); };
-go(TABS.includes(ls.get('tab')) ? ls.get('tab') : 'dash');
+Object.keys(SVIEW).forEach(svRenderBtn);
+started = true;
+// Lien partagé (#vue?q=…) prioritaire, sinon dernière vue ouverte.
+if (!applyHash(true)) go(TABS.includes(ls.get('tab')) ? ls.get('tab') : 'dash');
 paintSnapshot(); load(); loadHealth(); loadMe();
 setInterval(() => { if (!document.hidden && !mdOpen()) load(); }, 60000);
 setInterval(() => { if (!document.hidden) loadHealth(); }, 30000);
