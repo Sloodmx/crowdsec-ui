@@ -1036,7 +1036,7 @@ function navCounts() {
 /* =====================================================================
    CARTE : choroplèthe, arcs interactifs, tableau des attaques
    ===================================================================== */
-const MAP = { svg: null, proj: null, world: null, gC: null, gA: null, gS: null, ccFeat: new Map(), counts: new Map(), srcs: [], pinned: null, cf: '' };
+const MAP = { svg: null, proj: null, world: null, gC: null, gA: null, gP: null, gS: null, ccFeat: new Map(), counts: new Map(), srcs: [], srcIdx: new Map(), pinned: null, cf: '', featNow: null };
 let mapCfg, mapCfgAt = 0, mapSeq = 0;
 async function loadMapCfg(force) {
   if (mapCfg && !force && Date.now() - mapCfgAt < 300000) return mapCfg;
@@ -1099,9 +1099,10 @@ function mapScale() {
 }
 function mapColorize() {
   if (!MAP.svg || !MAP.featCount) return;
-  const { color, steps } = mapScale();
+  const { color, steps } = MAP.scale = mapScale();
+  const cnt = MAP.featNow || MAP.featCount;
   MAP.gC.selectAll('path').each(function (f, i) {
-    const n = MAP.featCount[i] || 0;
+    const n = cnt[i] || 0;
     this.style.fill = n ? color(n) : '';
   });
   const el = $('#lgSteps');
@@ -1124,7 +1125,7 @@ async function renderMap() {
       MAP.proj = d3.geoNaturalEarth1().fitSize([W, H], { type: 'FeatureCollection', features: world });
       MAP.gC = MAP.svg.append('g');
       MAP.gC.selectAll('path').data(world).join('path').attr('class', 'country').attr('data-i', (d, i) => i).attr('d', d3.geoPath(MAP.proj)).attr('vector-effect', 'non-scaling-stroke');
-      MAP.gA = MAP.svg.append('g'); MAP.gS = MAP.svg.append('g').attr('class', 'srv');
+      MAP.gA = MAP.svg.append('g').attr('class', 'arcs'); MAP.gP = MAP.svg.append('g').attr('class', 'pulses'); MAP.gS = MAP.svg.append('g').attr('class', 'srv');
     }
     const A = mapAlerts();
     // Choroplèthe : nombre d'alertes par pays, rattaché au polygone qui contient un point géolocalisé de ce pays.
@@ -1136,44 +1137,23 @@ async function renderMap() {
     }
     for (const [c, n] of MAP.counts) { const i = MAP.ccFeat.get(c); if (i != null && i >= 0) { MAP.featCount[i] += n; MAP.featCc[i] = c; } }
     mapColorize();
-    // Arcs : une source par IP (les 140 plus récentes), zone de survol élargie.
-    MAP.gA.selectAll('*').remove(); MAP.gS.selectAll('*').remove();
+    // Arcs : un arc par alerte, affiché au moment de l'alerte sur la barre de temps (voir TL plus bas).
+    MAP.gS.selectAll('*').remove();
     const srv = serverPos(cfg);
-    MAP.srcs = aggregateByIp(A).filter(hasGeo).sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).slice(0, 140);
+    MAP.srcs = aggregateByIp(A).filter(hasGeo);
+    MAP.srcIdx = new Map(MAP.srcs.map((s, k) => [s.ip, k]));
+    const sp = srv ? MAP.proj([srv.lon, srv.lat]) : null;
+    const fresh = tlBuild(A, sp);
     if (srv) {
-      const sp = MAP.proj([srv.lon, srv.lat]);
-      /** Courbe quadratique bombée vers le haut, hauteur proportionnelle à la distance, bornée au cadre. */
-      const flatArc = (a, b) => {
-        if (!a || !b || !a.every(Number.isFinite)) return null;
-        const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
-        if (len < 1) return null;
-        let nx = -dy / len, ny = dx / len;            // normale à la corde
-        if (ny > 0) { nx = -nx; ny = -ny; }           // toujours vers le haut
-        const lift = Math.min(len * 0.28, 160);
-        const cx = Math.min(Math.max((a[0] + b[0]) / 2 + nx * lift, 4), W - 4);
-        const cy = Math.min(Math.max((a[1] + b[1]) / 2 + ny * lift, 4), H - 4);
-        return `M${a[0].toFixed(1)},${a[1].toFixed(1)}Q${cx.toFixed(1)},${cy.toFixed(1)} ${b[0].toFixed(1)},${b[1].toFixed(1)}`;
-      };
-      let anim = 0;
-      MAP.srcs.forEach((s, k) => {
-        // Arc en courbe de Bézier dans le plan de la carte : il reste toujours à l'intérieur du cadre
-        // (pas de passage par le bord ni de retour par l'autre côté pour l'Australie, le Japon…).
-        const color = COL[s.cat] || '#f87171';
-        const d = flatArc(MAP.proj([+s.lon, +s.lat]), sp);
-        if (!d) return;
-        MAP.gA.append('path').attr('class', 'arc').attr('data-k', k).attr('d', d).attr('stroke', color).attr('stroke-width', Math.min(1 + Math.log2(s.n), 3)).attr('stroke-opacity', .45);
-        MAP.gA.append('path').attr('class', 'arc-hit').attr('data-k', k).attr('d', d);
-        if (anim < 24 && !RM) { const dot = MAP.gA.append('circle').attr('r', 2.4).attr('fill', color).attr('opacity', .95).attr('pointer-events', 'none'); dot.append('animateMotion').attr('dur', (1.8 + Math.random() * 2.2).toFixed(2) + 's').attr('repeatCount', 'indefinite').attr('path', d); anim++; }
-      });
       // Marqueur serveur sans libellé de ville (nom accessible via <title>).
       const halo = MAP.gS.append('circle').attr('class', 'srv-halo').attr('cx', sp[0]).attr('cy', sp[1]).attr('r', 10);
       if (!RM) halo.append('animate').attr('attributeName', 'r').attr('values', '8;16;8').attr('dur', '2.4s').attr('repeatCount', 'indefinite');
       MAP.gS.append('circle').attr('class', 'srv-core').attr('cx', sp[0]).attr('cy', sp[1]).attr('r', 4.5).append('title').text(t('Serveur'));
     } else el.querySelector('.map-hint') || el.insertAdjacentHTML('beforeend', `<div class="map-hint">${t('Position du serveur indisponible (accès Internet requis).')}</div>`);
     $('#lg').innerHTML = Object.entries(COL).map(([k, c]) => `<span><b style="background:${c}"></b>${k}</span>`).join('') + `<span><b class="srv"></b>${t('Serveur')}</span>`
-      + `<span class="scale">${t('Volume d\'attaques')} (${t('alertes')}) : <span id="lgSteps" class="steps"></span></span><span class="ml-auto">${t('Arcs = attaques récentes')} · ${t('Cliquer sur un arc pour l\'épingler.')}</span>`;
-    mapColorize();
-    if (MAP.pinned) pinArc(MAP.srcs.findIndex(s => s.ip === MAP.pinned));
+      + `<span class="scale">${t('Volume d\'attaques')} (${t('alertes')}) : <span id="lgSteps" class="steps"></span></span><span class="ml-auto">${t('Un arc apparaît à l\'heure de chaque alerte (barre de temps).')} · ${t('Cliquer sur un arc pour l\'épingler.')}</span>`;
+    mapColorize(); tlDraw(fresh && TL.live);
+    if (MAP.pinned) pinArc(MAP.srcIdx.get(MAP.pinned) ?? -1);
   } catch (e) { if (seq === mapSeq) el.innerHTML = `<div class="alert-warn map-err">${t('Carte indisponible')} : ${esc(e.message)}</div>`; }
 }
 const arcHtml = s => `<small>${flagImg(s.cn)} ${esc(cname(s.cn))} · ${esc(s.as || '-')}</small><b class="ip">${esc(s.ip)}</b><small>${esc(s.top)} · ${esc(s.cat)}</small><small>${fmt(s.n)} ${t('alertes')} · ${fmt(s.dec)} ${t('Déc.')} · ${fd(s.at)}</small>`;
@@ -1182,7 +1162,7 @@ function pinArc(k) {
   const s = MAP.srcs[k];
   if (!s) { MAP.pinned = null; info.classList.add('hide'); return; }
   MAP.pinned = s.ip;
-  MAP.gA.selectAll('.arc').classed('dim', true); MAP.gA.select(`.arc[data-k="${k}"]`).classed('dim', false).classed('hl', true);
+  MAP.gA.selectAll('.arc').classed('dim', true); MAP.gA.selectAll(`.arc[data-k="${k}"]`).classed('dim', false).classed('hl', true);
   const cell = (k_, v) => `<div><span class="mi-k">${t(k_)}</span><span class="mi-v">${v}</span></div>`;
   info.innerHTML = cell('IP', `<span class="ip">${esc(s.ip)}</span>`) + cell('Pays', cc(s.cn)) + cell('AS', esc(s.as || '-')) + cell('Scénario', esc(s.top)) + cell('Catégorie', esc(s.cat))
     + cell('Alertes', fmt(s.n)) + cell('Déc.', fmt(s.dec)) + cell('Dernière vue', fd(s.at))
@@ -1191,10 +1171,10 @@ function pinArc(k) {
 }
 $('#lm').addEventListener('pointermove', e => {
   const h = e.target.closest('.arc-hit');
-  if (h && $('#arcInfo').checked) { const s = MAP.srcs[+h.dataset.k]; if (s) { showTip(arcHtml(s), e.clientX, e.clientY); MAP.gA.select(`.arc[data-k="${h.dataset.k}"]`).classed('hl', true); } return; }
-  MAP.gA?.selectAll('.arc.hl').classed('hl', a => false); if (MAP.pinned) { const k = MAP.srcs.findIndex(s => s.ip === MAP.pinned); MAP.gA?.select(`.arc[data-k="${k}"]`).classed('hl', true); }
+  if (h && $('#arcInfo').checked) { const s = MAP.srcs[+h.dataset.k]; if (s) { showTip(`<small class="tl-tip">${esc(h.dataset.sc || '')} · ${fd(h.dataset.at)}</small>` + arcHtml(s), e.clientX, e.clientY); MAP.gA.selectAll(`.arc[data-k="${h.dataset.k}"]`).classed('hl', true); } return; }
+  MAP.gA?.selectAll('.arc.hl').classed('hl', false); if (MAP.pinned) MAP.gA?.selectAll(`.arc[data-k="${MAP.srcIdx.get(MAP.pinned)}"]`).classed('hl', true);
   const c = e.target.closest('.country');
-  if (c) { const i = +c.dataset.i, n = MAP.featCount?.[i] || 0, f = MAP.world[i]; showTip(`<small>${esc(MAP.featCc[i] ? cname(MAP.featCc[i]) : f.properties?.name || '')}</small><b>${fmt(n)}</b> ${t('alertes')}`, e.clientX, e.clientY); return; }
+  if (c) { const i = +c.dataset.i, n = (MAP.featNow || MAP.featCount)?.[i] || 0, f = MAP.world[i]; showTip(`<small>${esc(MAP.featCc[i] ? cname(MAP.featCc[i]) : f.properties?.name || '')}</small><b>${fmt(n)}</b> ${t('alertes')}`, e.clientX, e.clientY); return; }
   hideTip();
 });
 $('#lm').addEventListener('pointerleave', hideTip);
@@ -1231,6 +1211,175 @@ $('#mapRange').onchange = () => { ls.set('mapRange', $('#mapRange').value); rend
 $('#arcInfo').checked = ls.get('arcInfo', '1') === '1';
 $('#arcInfo').onchange = e => { ls.set('arcInfo', e.target.checked ? '1' : '0'); syncHashSoon(); };
 RENDER.map = renderMap;
+
+/* ---------------------------------------------------------------------
+   BARRE DE TEMPS DE LA CARTE
+   Chaque alerte géolocalisée devient un arc qui apparaît à son heure, puis s'estompe
+   pendant la « traînée ». Mode Direct : le curseur suit l'heure actuelle et les
+   nouvelles alertes apparaissent à leur arrivée. Mode relecture : lecture/pause,
+   vitesse, déplacement libre sur l'histogramme ; la choroplèthe se cumule jusqu'au curseur.
+   --------------------------------------------------------------------- */
+const MAP_W = 960, MAP_H = 500, TL_BINS = 120, TL_MAX_ARCS = 220, SVGNS = 'http://www.w3.org/2000/svg';
+const TL_TRAILS = { s: .03, m: .08, l: .2 };
+const TL = { ev: [], ts: [], t0: 0, t1: 0, cur: 0, live: true, playing: false, raf: 0, last: 0, els: new Map(), sp: null, built: false, bin: -1, colorAt: 0, liveT: 0, pulses: 0 };
+/** Courbe quadratique bombée vers le haut, hauteur proportionnelle à la distance, bornée au cadre. */
+function flatArc(a, b) {
+  if (!a || !b || !a.every(Number.isFinite)) return null;
+  const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy);
+  if (len < 1) return null;
+  let nx = -dy / len, ny = dx / len;            // normale à la corde
+  if (ny > 0) { nx = -nx; ny = -ny; }           // toujours vers le haut
+  const lift = Math.min(len * 0.28, 160);
+  const cx = Math.min(Math.max((a[0] + b[0]) / 2 + nx * lift, 4), MAP_W - 4);
+  const cy = Math.min(Math.max((a[1] + b[1]) / 2 + ny * lift, 4), MAP_H - 4);
+  return `M${a[0].toFixed(1)},${a[1].toFixed(1)}Q${cx.toFixed(1)},${cy.toFixed(1)} ${b[0].toFixed(1)},${b[1].toFixed(1)}`;
+}
+const tlTrail = () => Math.max((TL.t1 - TL.t0) * (TL_TRAILS[$('#tlTrail').value] || TL_TRAILS.m), 60000);
+function tlBuild(A, sp) {
+  const ev = [], seen = new Set();
+  for (const a of A) {
+    const tm = Date.parse(a.at); if (!Number.isFinite(tm)) continue;
+    let id = a.id != null ? 'a' + a.id : `${a.ip}|${a.at}|${a.scenario}`;
+    while (seen.has(id)) id += '+';
+    seen.add(id);
+    const c = ccOf(a.cn), f = c ? MAP.ccFeat.get(c) : null;
+    ev.push({ id, t: tm, a, geo: hasGeo(a), f: f != null && f >= 0 ? f : -1, k: MAP.srcIdx.get(a.ip) ?? -1, col: COL[cat(a.scenario)] || '#f87171', d: undefined });
+  }
+  ev.sort((x, y) => x.t - y.t);
+  const now = Date.now(), win = +($('#mapRange').value || 0);
+  TL.ev = ev; TL.ts = ev.map(e => e.t);
+  TL.t1 = Math.max(now, ev.length ? ev[ev.length - 1].t : 0);
+  TL.t0 = win ? TL.t1 - win * 36e5 : Math.min(ev.length ? ev[0].t : TL.t1, TL.t1 - 36e5);
+  if (TL.sp && sp && (TL.sp[0] !== sp[0] || TL.sp[1] !== sp[1])) tlClear();
+  TL.sp = sp;
+  if (TL.live) TL.cur = TL.t1;
+  TL.cur = Math.min(Math.max(TL.cur || TL.t1, TL.t0), TL.t1);
+  // Les arcs déjà affichés dont l'alerte a disparu (changement de période) sont retirés au prochain dessin.
+  tlHist(); tlUi();
+  const fresh = TL.built; TL.built = true;
+  return fresh;
+}
+function tlClear() { for (const g of TL.els.values()) { g.arc.remove(); g.hit.remove(); } TL.els.clear(); }
+function tlHist() {
+  const svg = $('#tlHist'); if (!svg) return;
+  const span = TL.t1 - TL.t0 || 1, bins = new Array(TL_BINS).fill(0);
+  for (const tm of TL.ts) { if (tm < TL.t0) continue; bins[Math.min(TL_BINS - 1, Math.floor((tm - TL.t0) / span * TL_BINS))]++; }
+  const max = Math.max(1, ...bins);
+  svg.innerHTML = bins.map((n, i) => n ? `<rect class="tl-bar" data-b="${i}" x="${i + .12}" width=".76" y="${(30 - Math.max(1.5, 28 * Math.sqrt(n / max))).toFixed(2)}" height="${Math.max(1.5, 28 * Math.sqrt(n / max)).toFixed(2)}"><title>${fmt(n)} ${t('alertes')}</title></rect>` : '').join('');
+  TL.bin = -1;
+}
+function tlPulse(x, y, color, cls, delay) {
+  if (RM || !MAP.gP || TL.pulses > 40 || document.hidden) return;
+  const c = document.createElementNS(SVGNS, 'circle');
+  c.setAttribute('cx', x.toFixed(1)); c.setAttribute('cy', y.toFixed(1)); c.setAttribute('r', '7'); c.setAttribute('class', cls); c.setAttribute('stroke', color);
+  MAP.gP.node().appendChild(c); TL.pulses++;
+  const an = c.animate([{ transform: 'scale(.2)', opacity: .95 }, { transform: 'scale(2.4)', opacity: 0 }], { duration: 1100, delay: delay || 0, easing: 'ease-out', fill: 'both' });
+  an.onfinish = an.oncancel = () => { c.remove(); TL.pulses--; };
+}
+function tlMake(e, anim) {
+  if (e.d === undefined) e.d = flatArc(MAP.proj([+e.a.lon, +e.a.lat]), TL.sp) || '';
+  if (!e.d) return null;
+  const arc = document.createElementNS(SVGNS, 'path'), hit = document.createElementNS(SVGNS, 'path');
+  arc.setAttribute('class', 'arc' + (MAP.pinned ? (e.a.ip === MAP.pinned ? ' hl' : ' dim') : ''));
+  arc.setAttribute('d', e.d); arc.setAttribute('stroke', e.col); arc.setAttribute('stroke-width', '1.6'); arc.setAttribute('data-k', e.k);
+  hit.setAttribute('class', 'arc-hit'); hit.setAttribute('d', e.d); hit.setAttribute('data-k', e.k);
+  hit.setAttribute('data-sc', e.a.scenario || ''); hit.setAttribute('data-at', e.a.at || '');
+  MAP.gA.node().append(arc, hit);
+  if (anim && !RM && !document.hidden) {
+    // L'arc se « trace » de la source vers le serveur, puis impact sur le serveur.
+    arc.setAttribute('pathLength', '1'); arc.setAttribute('stroke-dasharray', '1');
+    arc.animate([{ strokeDashoffset: 1 }, { strokeDashoffset: 0 }], { duration: 900, easing: 'ease-out', fill: 'backwards' });
+    const p = MAP.proj([+e.a.lon, +e.a.lat]);
+    if (p) tlPulse(p[0], p[1], e.col, 'tl-src', 0);
+    tlPulse(TL.sp[0], TL.sp[1], e.col, 'tl-hit', 850);
+  }
+  return { arc, hit, k: e.k };
+}
+/** Dessine l'état de la carte au temps TL.cur. `fresh` = animer les arcs qui viennent d'apparaître. */
+function tlDraw(fresh) {
+  if (!MAP.gA || !TL.ev) return;
+  const trail = tlTrail(), hi = d3.bisectRight(TL.ts, TL.cur), lo = d3.bisectRight(TL.ts, TL.cur - trail);
+  const keep = new Set(); let shown = 0;
+  if (TL.sp) for (let i = hi - 1; i >= lo && shown < TL_MAX_ARCS; i--) {
+    const e = TL.ev[i]; if (!e.geo || e.k < 0) continue;
+    const age = (TL.cur - e.t) / trail;
+    let g = TL.els.get(e.id);
+    if (!g) { g = tlMake(e, fresh && age < .35); if (!g) continue; TL.els.set(e.id, g); }
+    else if (g.k !== e.k) { g.k = e.k; g.arc.setAttribute('data-k', e.k); g.hit.setAttribute('data-k', e.k); }
+    keep.add(e.id); shown++;
+    g.arc.setAttribute('stroke-opacity', (.18 + .8 * (1 - Math.min(1, Math.max(0, age)))).toFixed(2));
+  }
+  for (const [id, g] of TL.els) if (!keep.has(id)) { g.arc.remove(); g.hit.remove(); TL.els.delete(id); }
+  // Choroplèthe cumulée jusqu'au curseur (limitée à ~6 rafraîchissements/s pendant la lecture).
+  const atEnd = TL.cur >= TL.t1 - 1, nowMs = performance.now();
+  if (atEnd ? MAP.featNow : nowMs - TL.colorAt > 160 || !TL.playing) {
+    TL.colorAt = nowMs;
+    if (atEnd) MAP.featNow = null;
+    else { const c = new Array(MAP.featCount?.length || 0).fill(0); for (let i = 0; i < hi; i++) { const f = TL.ev[i].f; if (f >= 0 && TL.ev[i].t >= TL.t0) c[f]++; } MAP.featNow = c; }
+    mapColorizeFill();
+  }
+  // Curseur, libellé, histogramme joué.
+  const span = TL.t1 - TL.t0 || 1, pos = $('#tlPos');
+  if (pos && document.activeElement !== pos) pos.value = String(Math.round((TL.cur - TL.t0) / span * 1000));
+  const b = Math.floor((TL.cur - TL.t0) / span * TL_BINS);
+  if (b !== TL.bin) { TL.bin = b; $$('#tlHist .tl-bar').forEach(r => r.classList.toggle('on', +r.dataset.b <= b)); }
+  const lbl = $('#tlTime');
+  if (lbl) lbl.innerHTML = TL.live ? `<b class="tl-now">${t('En direct')}</b> · ${fmt(shown)} ${t('arcs')}` : `<b>${esc(fd(new Date(TL.cur).toISOString()))}</b> · ${fmt(shown)} ${t('arcs')}`;
+}
+/** Remplit les pays selon MAP.featNow sans recalculer l'échelle (couleurs stables pendant la relecture). */
+function mapColorizeFill() {
+  if (!MAP.gC || !MAP.scale) return;
+  const cnt = MAP.featNow || MAP.featCount || [], color = MAP.scale.color;
+  MAP.gC.selectAll('path').each(function (f, i) { const n = cnt[i] || 0; this.style.fill = n ? color(n) : ''; });
+}
+function tlUi() {
+  const p = $('#tlPlay'), l = $('#tlLive'); if (!p) return;
+  p.innerHTML = TL.playing ? '<span aria-hidden="true">❚❚</span>' : '<span aria-hidden="true">▶</span>';
+  p.setAttribute('aria-label', t(TL.playing ? 'Pause' : 'Relire la période')); p.title = p.getAttribute('aria-label');
+  p.classList.toggle('on', TL.playing);
+  l.classList.toggle('on', TL.live); l.setAttribute('aria-pressed', String(TL.live));
+  $('#mapTl')?.classList.toggle('replay', !TL.live);
+}
+function tlTick(now) {
+  if (!TL.playing) return;
+  const dt = TL.last ? Math.min(now - TL.last, 100) : 16; TL.last = now;
+  TL.cur += (TL.t1 - TL.t0) * dt / ((+$('#tlSpeed').value || 30) * 1000);
+  if (TL.cur >= TL.t1) { tlSetLive(true); return; }
+  tlDraw(true);
+  TL.raf = requestAnimationFrame(tlTick);
+}
+function tlPlay() {
+  if (!TL.ev.length) return;
+  if (TL.cur >= TL.t1 - 1) { TL.cur = TL.t0; tlClear(); }
+  TL.live = false; TL.playing = true; TL.last = 0; tlUi();
+  cancelAnimationFrame(TL.raf); TL.raf = requestAnimationFrame(tlTick);
+}
+function tlPause() { TL.playing = false; cancelAnimationFrame(TL.raf); tlUi(); tlDraw(false); }
+function tlSetLive(on) {
+  TL.playing = false; cancelAnimationFrame(TL.raf); TL.live = on;
+  if (on) { TL.t1 = Math.max(Date.now(), TL.t1); TL.cur = TL.t1; }
+  tlUi(); tlDraw(false);
+}
+$('#tlPlay').onclick = () => (TL.playing ? tlPause() : tlPlay());
+$('#tlLive').onclick = () => tlSetLive(true);
+$('#tlPos').addEventListener('input', e => {
+  TL.playing = false; cancelAnimationFrame(TL.raf);
+  const v = +e.target.value;
+  if (v >= 1000) { tlSetLive(true); return; }
+  TL.live = false; TL.cur = TL.t0 + (TL.t1 - TL.t0) * v / 1000; tlUi(); tlDraw(false);
+});
+$('#tlPos').addEventListener('change', () => $('#tlPos').blur());
+$('#tlSpeed').value = ls.get('tlSpeed', '30');
+$('#tlSpeed').onchange = e => ls.set('tlSpeed', e.target.value);
+$('#tlTrail').value = ls.get('tlTrail', 'm');
+$('#tlTrail').onchange = e => { ls.set('tlTrail', e.target.value); tlDraw(false); };
+// Raccourci : espace = lecture/pause quand le focus est dans la barre de temps.
+$('#mapTl').addEventListener('keydown', e => { if (e.key === ' ' && e.target.tagName !== 'BUTTON' && e.target.tagName !== 'SELECT') { e.preventDefault(); TL.playing ? tlPause() : tlPlay(); } });
+// En direct : le temps avance (les arcs s'estompent) même sans nouvelle donnée.
+setInterval(() => {
+  if (tab !== 'map' || !TL.live || document.hidden || !MAP.gA) return;
+  TL.t1 = Math.max(TL.t1, Date.now()); TL.cur = TL.t1; tlDraw(true);
+}, 5000);
 
 /* =====================================================================
    ALLOWLISTS

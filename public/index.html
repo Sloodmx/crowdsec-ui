@@ -117,6 +117,14 @@
           </div>
         </div>
         <div id="lm"></div>
+        <div id="mapTl" class="map-tl" role="group" aria-label="Barre de temps">
+          <button id="tlPlay" class="xs icon-btn tl-play" aria-label="Relire la période" title="Relire la période"><span aria-hidden="true">▶</span></button>
+          <button id="tlLive" class="xs tl-live on" aria-pressed="true" title="Suivre les attaques en temps réel"><i aria-hidden="true"></i> Direct</button>
+          <div class="tl-track"><svg id="tlHist" viewBox="0 0 120 30" preserveAspectRatio="none" aria-hidden="true"></svg><input type="range" id="tlPos" min="0" max="1000" value="1000" aria-label="Position dans le temps"></div>
+          <span id="tlTime" class="tl-time" aria-live="off"></span>
+          <select id="tlSpeed" aria-label="Durée de la relecture"><option value="15">Relecture 15 s</option><option value="30">Relecture 30 s</option><option value="60">Relecture 1 min</option><option value="120">Relecture 2 min</option></select>
+          <select id="tlTrail" aria-label="Durée d'affichage des arcs"><option value="s">Traînée courte</option><option value="m">Traînée moyenne</option><option value="l">Traînée longue</option></select>
+        </div>
         <div id="mapInfo" class="map-info hide" aria-live="polite"></div>
       </div>
       <div class="c lg" id="lg"></div>

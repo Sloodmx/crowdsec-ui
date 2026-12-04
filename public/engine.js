@@ -15,10 +15,10 @@ Object.assign(I18N.EN, {
   // Navigation
   'Security Engines': 'Security Engines', 'Hub': 'Hub', 'Scénarios': 'Scenarios', 'Simulation & Console': 'Simulation & Console',
   // Rechargement
-  'Des modifications attendent un rechargement de CrowdSec pour être appliquées.': 'Some changes are waiting for a CrowdSec reload to take effect.',
-  'Recharger CrowdSec': 'Reload CrowdSec', 'Recharger CrowdSec maintenant ?': 'Reload CrowdSec now?',
-  'CrowdSec relit sa configuration (signal SIGHUP) : les décisions et alertes sont conservées.': 'CrowdSec re-reads its configuration (SIGHUP signal): decisions and alerts are kept.',
-  'Action': 'Action', 'Rechargement (SIGHUP)': 'Reload (SIGHUP)', 'CrowdSec rechargé': 'CrowdSec reloaded', 'Recharger': 'Reload',
+  'Des modifications attendent un redémarrage de CrowdSec pour être appliquées.': 'Some changes are waiting for a CrowdSec restart to take effect.',
+  'Redémarrer CrowdSec': 'Restart CrowdSec', 'Redémarrer CrowdSec maintenant ?': 'Restart CrowdSec now?', 'Démarrer CrowdSec': 'Start CrowdSec', 'Redémarrage de CrowdSec…': 'Restarting CrowdSec…',
+  'Le conteneur CrowdSec redémarre (environ 10 à 30 s) pour appliquer les changements. Les décisions et alertes sont conservées ; l\'interface perd le LAPI pendant ce temps.': 'The CrowdSec container restarts (about 10 to 30 s) to apply the changes. Decisions and alerts are kept; the UI loses the LAPI during that time.',
+  'Action': 'Action', 'Redémarrage du conteneur': 'Container restart', 'CrowdSec redémarré': 'CrowdSec restarted', 'Redémarrer': 'Restart',
   // États génériques
   'Réessayer': 'Retry', 'Indisponible': 'Unavailable', 'inconnu': 'unknown', 'Inconnu': 'Unknown', 'Oui': 'Yes', 'Non': 'No',
   'L\'interface exécute cscli dans le conteneur CrowdSec via le socket Docker. Monte /var/run/docker.sock (lecture seule) dans le conteneur de l\'interface (voir docker-compose.yml).': 'The UI runs cscli inside the CrowdSec container through the Docker socket. Mount /var/run/docker.sock (read-only) into the UI container (see docker-compose.yml).',
@@ -139,7 +139,8 @@ function errCard(e, title, view) {
   return `<div class="c eg-error" role="alert"><div class="eg-error-ico">${IC.warn}</div><div class="eg-error-body">
     <b>${esc(title || t('Chargement impossible'))}</b><p>${esc(e?.message || t('Inconnu'))}</p>
     ${sock ? `<p class="help">${t('L\'interface exécute cscli dans le conteneur CrowdSec via le socket Docker. Monte /var/run/docker.sock (lecture seule) dans le conteneur de l\'interface (voir docker-compose.yml).')}</p>` : ''}
-    ${view ? `<button class="xs" data-eg="retry" data-v="${esc(view)}">${IC.upd} ${t('Réessayer')}</button>` : ''}</div></div>`;
+    ${view ? `<button class="xs" data-eg="retry" data-v="${esc(view)}">${IC.upd} ${t('Réessayer')}</button>` : ''}
+    ${/arrêté|stopped|not running/i.test(e?.message || '') ? `<button class="xs on w" data-eg="reload">${t('Démarrer CrowdSec')}</button>` : ''}</div></div>`;
 }
 
 /* Cache partagé entre pages (dédoublonne les appels simultanés). */
@@ -169,13 +170,18 @@ const RL_KEY = 'csui:reloadPending';
 const reloadPending = () => { try { return sessionStorage.getItem(RL_KEY) === '1'; } catch { return false; } };
 function setReload(on) { try { if (on) sessionStorage.setItem(RL_KEY, '1'); else sessionStorage.removeItem(RL_KEY); } catch {} paintReload(); }
 function paintReload() {
-  const html = reloadPending() ? `<div class="eg-banner w" role="status"><span class="eg-banner-ico">${IC.upd}</span><span>${t('Des modifications attendent un rechargement de CrowdSec pour être appliquées.')}</span><button class="on xs w" data-eg="reload">${t('Recharger CrowdSec')}</button></div>` : '';
+  const html = reloadPending() ? `<div class="eg-banner w" role="status"><span class="eg-banner-ico">${IC.upd}</span><span>${t('Des modifications attendent un redémarrage de CrowdSec pour être appliquées.')}</span><button class="on xs w" data-eg="reload">${t('Redémarrer CrowdSec')}</button></div>` : '';
   $$('.eg-reload-slot').forEach(el => { if (el.innerHTML !== html) el.innerHTML = html; });
 }
 async function doReload(btn) {
-  if (!await C.confirmDlg({ title: t('Recharger CrowdSec maintenant ?'), body: esc(t('CrowdSec relit sa configuration (signal SIGHUP) : les décisions et alertes sont conservées.')), target: [[t('Action'), t('Rechargement (SIGHUP)')]], ok: t('Recharger') })) return;
-  busy(btn, true);
-  try { await api('POST', '/api/engine/reload'); setReload(false); C.toast(t('CrowdSec rechargé')); announce(t('CrowdSec rechargé')); refreshViews(['hub', 'sim', 'console']); }
+  if (!await C.confirmDlg({ title: t('Redémarrer CrowdSec maintenant ?'), body: esc(t('Le conteneur CrowdSec redémarre (environ 10 à 30 s) pour appliquer les changements. Les décisions et alertes sont conservées ; l\'interface perd le LAPI pendant ce temps.')), target: [[t('Action'), t('Redémarrage du conteneur')]], ok: t('Redémarrer') })) return;
+  busy(btn, true); announce(t('Redémarrage de CrowdSec…'));
+  try {
+    await api('POST', '/api/engine/reload');
+    setReload(false); C.toast(t('CrowdSec redémarré')); announce(t('CrowdSec redémarré'));
+    refreshViews(['hub', 'sim', 'console', 'eng']);
+    setTimeout(() => C.load(), 3000);            // le LAPI met quelques secondes à répondre après le démarrage
+  }
   catch (e) { C.fail(e); }
   finally { if (btn?.isConnected) busy(btn, false); }
 }
