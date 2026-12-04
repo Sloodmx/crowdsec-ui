@@ -143,105 +143,168 @@ function alertCtx(x) {
 const isExternal = x => alertKind(x) === 'ext';
 const MAX_DECISIONS = 50000;
 /*
- * Cache serveur « toujours chaud ».
- * Le LAPI renvoie chaque alerte avec TOUTES ses décisions : une alerte d'import de blocklist peut en contenir
- * des dizaines de milliers, ce qui rend chaque appel lent (plusieurs secondes sur un Raspberry Pi).
- * - Un seul appel LAPI par période (h) alimente à la fois la vue normale et la vue « external blocklists ».
- * - Les données sont rafraîchies en arrière-plan tant qu'un client les a demandées dans les 10 dernières minutes.
- * - Une requête HTTP reçoit toujours la dernière version en mémoire (jusqu'à 15 min) sans attendre le LAPI.
+ * Cache serveur (v3.3).
+ * - ALERTES : une seule base qui couvre 30 jours. Toutes les périodes (1 h à 30 j) en sont des filtres
+ *   par date, donc changer de période ne réinterroge plus le LAPI. Rafraîchissement incrémental toutes
+ *   les 20 s (seulement les nouvelles alertes), complet toutes les 10 min (prend en compte les suppressions).
+ *   À froid, une requête courte répond tout de suite pendant que la base de 30 jours se charge.
+ * - DÉCISIONS ACTIVES : requête séparée (la plus lourde à cause des blocklists), rafraîchie en arrière-plan
+ *   toutes les 30 s ; une requête HTTP n'attend jamais ce rafraîchissement si une version existe déjà.
+ * - Après une action (ban, débannissement, suppression), le cache est corrigé immédiatement puis
+ *   resynchronisé en arrière-plan.
  */
-const FRESH_MS = 20000, MAX_STALE_MS = 15 * 60000, WARM_MS = 60000, IDLE_MS = 10 * 60000;
-let cache = {};               // "48" | "48e" -> { t, v }
-const used = new Map();       // h -> { plain, ext } : dernier usage
-const inflight = {};          // h -> Promise<{ [key]: v }>
-const clearCache = () => { cache = {}; };
+const H_BASE = 720, INC_MS = 20000, FULL_MS = 10 * 60000, DEC_MS = 30000, IDLE_MS = 30 * 60000;
+const AL = { map: null, sorted: null, t: 0, full: 0, ok: false, p: null, inc: null, quick: new Map(), err: null };
+const DC = { raw: null, t: 0, p: null, views: {}, ok: false, ms: 0, err: null };
+let lastUse = 0;
+const hasIpX = x => !nullIp(x.source?.value || x.source?.ip);
+const akey = x => x.id ?? ((x.source?.value || '') + '|' + (x.created_at || x.start_at || ''));
+/** Alerte brute -> forme compacte (null si CAPI ou import sans IP). */
+function compactAlert(x) {
+  const k = alertKind(x);
+  if (k === 'capi' || (k === 'ext' && !hasIpX(x))) return null;
+  return {
+    m: x.machine_id, msg: x.message, sim: x.simulated, org: (x.decisions || [])[0]?.origin, id: x.id, at: x.created_at || x.start_at,
+    scenario: x.scenario, n: x.events_count, ip: x.source?.ip || x.source?.value, cn: x.source?.cn, as: x.source?.as_name,
+    lat: x.source?.latitude, lon: x.source?.longitude, dec: (x.decisions || []).length, ext: k === 'ext' ? 1 : 0,
+    rg: x.source?.range || '', ...alertCtx(x),
+  };
+}
+const toPairs = arr => arr.map(x => [akey(x), compactAlert(x)]).filter(p => p[1]);
+function sortedAlerts() {
+  if (!AL.sorted) AL.sorted = [...AL.map.values()].sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0));
+  return AL.sorted;
+}
+function pruneOld() {
+  const cut = Date.now() - H_BASE * 36e5;
+  for (const [k, a] of AL.map) if ((Date.parse(a.at) || 0) < cut) AL.map.delete(k);
+}
+/** Recharge toute la base (30 jours). */
+function alertsFull() {
+  if (AL.p) return AL.p;
+  AL.p = (async () => {
+    const t0 = Date.now();
+    try {
+      const raw = await lapiAlerts(`since=${H_BASE}h`);
+      AL.map = new Map(toPairs(raw)); AL.sorted = null; AL.t = AL.full = Date.now(); AL.ok = true; AL.err = null; AL.quick.clear();
+      health.fetchMs = Date.now() - t0;
+    } catch (e) { AL.err = e; if (!AL.map) throw e; }
+  })().finally(() => { AL.p = null; });
+  return AL.p;
+}
+/** Ajoute seulement les alertes récentes depuis le dernier passage (+ 15 min de marge : le LAPI filtre sur le début de l'alerte). */
+function alertsInc() {
+  if (AL.inc || AL.p || !AL.map) return AL.inc || AL.p;
+  AL.inc = (async () => {
+    const since = AL.t, mins = Math.ceil((Date.now() - since) / 60000) + 15;
+    try {
+      const raw = await lapiAlerts(`since=${mins}m`);
+      for (const [k, a] of toPairs(raw)) AL.map.set(k, a);
+      pruneOld(); AL.sorted = null; AL.t = Date.now(); AL.ok = true; AL.err = null;
+    } catch (e) { AL.err = e; }
+  })().finally(() => { AL.inc = null; });
+  return AL.inc;
+}
+/** Alertes de la période h (compactes, plus récentes d'abord). */
+async function alertsFor(h) {
+  if (!AL.map) {
+    const full = alertsFull();
+    // Démarrage à froid : une période courte répond sans attendre la base de 30 jours.
+    if (h <= 48 && !AL.err) {
+      const q = AL.quick.get(h);
+      if (q && Date.now() - q.t < INC_MS) return q.list;
+      try {
+        const list = toPairs(await lapiAlerts(`since=${h}h`)).map(p => p[1]).sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0));
+        if (!AL.map) { AL.quick.set(h, { t: Date.now(), list }); return list; }
+      } catch (e) { if (!AL.map) await full; }
+    } else await full;
+    if (!AL.map) throw AL.err || new Error('LAPI indisponible');
+  } else if (Date.now() - AL.full > FULL_MS) alertsFull().catch(() => {});
+  else if (Date.now() - AL.t > INC_MS) alertsInc();
+  const cut = Date.now() - h * 36e5, all = sortedAlerts();
+  if (h >= H_BASE) return all;
+  const out = [];
+  for (const a of all) { if ((Date.parse(a.at) || 0) < cut) break; out.push(a); }
+  return out;
+}
 
-function build(ar, dr, ext) {
-  const alertsOk = ar.status === 'fulfilled', decisionsOk = dr.status === 'fulfilled';
-  if (!alertsOk && !decisionsOk) throw ar.reason;
-  const a = alertsOk ? ar.value : [], d = decisionsOk ? dr.value : [];
-  const hasIp = x => !nullIp(x.source?.value || x.source?.ip);
-  const alerts = [];
-  for (const x of a) {
-    const k = alertKind(x);
-    if (k === 'capi' || (k === 'ext' && (!ext || !hasIp(x)))) continue;
-    alerts.push({
-      m: x.machine_id, msg: x.message, sim: x.simulated, org: (x.decisions || [])[0]?.origin, id: x.id, at: x.created_at || x.start_at,
-      scenario: x.scenario, n: x.events_count, ip: x.source?.ip || x.source?.value, cn: x.source?.cn, as: x.source?.as_name,
-      lat: x.source?.latitude, lon: x.source?.longitude, dec: (x.decisions || []).length, ext: k === 'ext' ? 1 : 0,
-      rg: x.source?.range || '', ...alertCtx(x),
-    });
-  }
-  const decisions = [];
-  const hidden = { n: 0, origins: {} };
+/** Décisions actives : alertes porteuses de décisions, réduites au strict nécessaire. */
+function decRefresh() {
+  if (DC.p) return DC.p;
+  DC.p = (async () => {
+    const t0 = Date.now();
+    try {
+      const raw = await lapiAlerts('has_active_decision=true');
+      DC.raw = raw.map(x => ({
+        id: x.id, k: alertKind(x), at: x.created_at || x.start_at,
+        src: x.source ? { value: x.source.value, ip: x.source.ip, cn: x.source.cn, as_name: x.source.as_name, latitude: x.source.latitude, longitude: x.source.longitude } : null,
+        decisions: (x.decisions || []).map(k => ({ id: k.id, value: k.value, type: k.type, scenario: k.scenario, origin: k.origin, duration: k.duration, simulated: k.simulated })),
+      }));
+      DC.views = {}; DC.t = Date.now(); DC.ok = true; DC.err = null; DC.ms = Date.now() - t0;
+    } catch (e) { DC.err = e; if (!DC.raw) throw e; }
+  })().finally(() => { DC.p = null; });
+  return DC.p;
+}
+function decView(ext) {
+  const key = ext ? 'e' : 'p';
+  if (DC.views[key]) return DC.views[key];
+  const decisions = [], hidden = { n: 0, origins: {} };
   let truncated = false;
-  for (const x of d) {
-    const ak = alertKind(x);
-    const src = nullIp(x.source?.value || x.source?.ip) || (ak !== 'local' && (x.decisions || []).length >= BULK) ? {} : (x.source || {});
-    const at = x.created_at || x.start_at;
-    for (const k of x.decisions || []) {
+  for (const x of DC.raw || []) {
+    const ak = x.k;
+    const src = nullIp(x.src?.value || x.src?.ip) || (ak !== 'local' && x.decisions.length >= BULK) ? {} : (x.src || {});
+    for (const k of x.decisions) {
       if (k.simulated || String(k.duration).startsWith('-')) continue;
       const dk = decisionKind(k, ak);
       if (dk === 'capi') continue;
       if (dk === 'ext' && !ext) { hidden.n++; const o = k.origin || '?'; hidden.origins[o] = (hidden.origins[o] || 0) + 1; continue; }
       if (decisions.length >= MAX_DECISIONS) { truncated = true; continue; }
-      decisions.push({ id: k.id, value: k.value, type: k.type, scenario: k.scenario, origin: k.origin, duration: k.duration, at, cn: src.cn, as: src.as_name, lat: src.latitude, lon: src.longitude, ext: dk === 'ext' ? 1 : 0 });
+      decisions.push({ id: k.id, value: k.value, type: k.type, scenario: k.scenario, origin: k.origin, duration: k.duration, at: x.at, cn: src.cn, as: src.as_name, lat: src.latitude, lon: src.longitude, ext: dk === 'ext' ? 1 : 0 });
     }
   }
-  return { alerts, decisions, alertsOk, decisionsOk, truncated, hidden, ext: !!ext, at: Date.now() };
+  return (DC.views[key] = { decisions, hidden, truncated });
 }
-
-function refresh(h) {
-  if (inflight[h]) return inflight[h];
-  inflight[h] = (async () => {
-    const t0 = Date.now();
-    const [ar, dr] = await Promise.allSettled([lapiAlerts(`since=${h}h`), lapiAlerts('has_active_decision=true')]);
-    if (ar.status === 'rejected' && dr.status === 'rejected') throw ar.reason;
-    const ms = Date.now() - t0;
-    health.fetchMs = ms;
-    const u = used.get(h) || {}, out = {};
-    for (const ext of [false, true]) {
-      const key = h + (ext ? 'e' : '');
-      if (ext && !(u.ext && Date.now() - u.ext < IDLE_MS)) continue;   // vue external construite seulement si utilisée
-      if (!ext && !(u.plain && Date.now() - u.plain < IDLE_MS) && u.ext) continue;
-      const v = build(ar, dr, ext);
-      v.ms = ms;
-      if (v.alertsOk && v.decisionsOk) cache[key] = { t: Date.now(), v };
-      out[key] = v;
-    }
-    return out;
-  })().finally(() => { delete inflight[h]; });
-  return inflight[h];
+async function decisionsFor() {
+  if (!DC.raw) await decRefresh();
+  else if (Date.now() - DC.t > DEC_MS) decRefresh().catch(() => {});
 }
 
 async function getData(h, ext = false) {
-  const key = h + (ext ? 'e' : '');
-  const u = used.get(h) || {};
-  u[ext ? 'ext' : 'plain'] = Date.now();
-  used.set(h, u);
-  const c = cache[key], age = c ? Date.now() - c.t : Infinity;
-  if (age < FRESH_MS) return c.v;
-  if (age < MAX_STALE_MS) { refresh(h).catch(() => {}); return { ...c.v, stale: Math.round(age / 1000) }; }
-  let o = await refresh(h);
-  if (!o[key]) o = await refresh(h);   // un rafraîchissement déjà en vol ne contenait pas cette vue
-  return o[key];
+  lastUse = Date.now();
+  const [ar, dr] = await Promise.allSettled([alertsFor(h), decisionsFor()]);
+  if (ar.status === 'rejected' && dr.status === 'rejected') throw ar.reason;
+  const alertsOk = ar.status === 'fulfilled', decisionsOk = dr.status === 'fulfilled' && !!DC.raw;
+  const all = alertsOk ? ar.value : [];
+  const alerts = ext ? all : all.filter(a => !a.ext);
+  const dv = decisionsOk ? decView(ext) : { decisions: [], hidden: { n: 0, origins: {} }, truncated: false };
+  const age = Math.round((Date.now() - Math.min(AL.t || Date.now(), DC.t || Date.now())) / 1000);
+  return { alerts, decisions: dv.decisions, alertsOk, decisionsOk, truncated: dv.truncated, hidden: dv.hidden, ext: !!ext, at: Date.now(), ms: health.fetchMs || DC.ms, ...(age > 30 ? { stale: age } : {}) };
 }
 
-/** Rafraîchit en arrière-plan les périodes consultées récemment ; préchauffe la vue par défaut au démarrage. */
+/* ---------- Invalidation ---------- */
+let syncT = null;
+/** Resynchronise alertes et décisions en arrière-plan (sans bloquer les requêtes en cours). */
+function resyncSoon(ms = 800) {
+  clearTimeout(syncT);
+  syncT = setTimeout(() => { decRefresh().catch(() => {}); if (AL.map) alertsInc(); }, ms);
+  syncT.unref?.();
+}
+/** Compatibilité : les modules qui modifient le LAPI (allowlists, blocklists) demandent une resynchronisation. */
+const clearCache = () => { DC.t = 0; AL.t = 0; resyncSoon(200); };
+function patchDecisions(pred) {
+  if (!DC.raw) return;
+  for (const x of DC.raw) x.decisions = x.decisions.filter(k => !pred(k, x));
+  DC.raw = DC.raw.filter(x => x.decisions.length); DC.views = {};
+}
+
+/** Préchauffe la base au démarrage puis la tient à jour tant que l'interface est utilisée. */
 function startWarm() {
-  let busy = false;
-  setInterval(async () => {
-    if (busy) return;
-    busy = true;
-    try {
-      for (const [h, u] of used) {
-        if (Date.now() - Math.max(u.plain || 0, u.ext || 0) > IDLE_MS) { used.delete(h); continue; }
-        const c = cache[h] || cache[h + 'e'];
-        if (!c || Date.now() - c.t > WARM_MS) await refresh(h).catch(() => {});
-      }
-    } finally { busy = false; }
-  }, 15000).unref?.();
-  setTimeout(() => getData(48).catch(() => {}), 2500);
+  setTimeout(() => { alertsFull().catch(() => {}); decRefresh().catch(() => {}); }, 1500);
+  setInterval(() => {
+    if (Date.now() - lastUse > IDLE_MS) return;            // personne ne regarde : pas de charge inutile sur le LAPI
+    if (!AL.map || Date.now() - AL.full > FULL_MS) alertsFull().catch(() => {}); else if (Date.now() - AL.t > INC_MS) alertsInc();
+    if (Date.now() - DC.t > DEC_MS) decRefresh().catch(() => {});
+  }, 10000).unref?.();
 }
 
 async function ban({ ip, duration = '24h', reason = 'ban manuel (web-ui)', type = 'ban', force = false }, requester) {
@@ -259,7 +322,9 @@ async function ban({ ip, duration = '24h', reason = 'ban manuel (web-ui)', type 
     capacity: 0, leakspeed: '0', simulated: false, events: [], source: { scope, value: ip },
     decisions: [{ duration, origin: 'cscli', scenario: sc, scope, type, value: ip }],
   }]);
-  clearCache();
+  // Visible tout de suite : décision provisoire jusqu'à la resynchronisation (quelques secondes).
+  if (DC.raw) { DC.raw.unshift({ id: null, k: 'local', at: now, src: { value: ip }, decisions: [{ id: 'tmp-' + Date.now(), value: ip, type, scenario: sc, origin: 'cscli', duration }] }); DC.views = {}; }
+  resyncSoon(300);
   return { ip, duration, type, reason: why };
 }
 
@@ -267,11 +332,15 @@ async function unbanValue(ip) {
   ip = String(ip ?? '').trim();
   if (!isIpOrCidr(ip)) throw bad('IP invalide');
   const r = await lapi('/v1/decisions?' + (ip.includes('/') ? 'range=' : 'ip=') + encodeURIComponent(ip), 'DELETE');
-  clearCache();
+  patchDecisions(k => k.value === ip || covers(ip, k.value)); resyncSoon();
   return r;
 }
-async function deleteDecision(id) { await lapi('/v1/decisions/' + encodeURIComponent(id), 'DELETE'); clearCache(); }
-async function deleteAlert(id) { await lapi('/v1/alerts/' + encodeURIComponent(id), 'DELETE'); clearCache(); }
+async function deleteDecision(id) { await lapi('/v1/decisions/' + encodeURIComponent(id), 'DELETE'); patchDecisions(k => String(k.id) === String(id)); resyncSoon(); }
+async function deleteAlert(id) {
+  await lapi('/v1/alerts/' + encodeURIComponent(id), 'DELETE');
+  if (AL.map) { for (const [k, a] of AL.map) if (String(a.id) === String(id)) AL.map.delete(k); AL.sorted = null; }
+  AL.quick.clear(); patchDecisions((k, x) => String(x.id) === String(id)); resyncSoon();
+}
 
 async function getAlert(id) {
   const a = [].concat(await lapi('/v1/alerts/' + encodeURIComponent(id)))[0] || {};

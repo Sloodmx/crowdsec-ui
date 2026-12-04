@@ -144,12 +144,21 @@
           <div class="cmap-stat"><span class="cmap-sic green" data-ico="globe" aria-hidden="true"></span><div><b id="msC">0</b><small>Pays</small></div></div>
         </div>
         <div id="mapTl" class="map-tl" role="group" aria-label="Barre de temps">
-          <button id="tlPlay" class="xs icon-btn tl-play" aria-label="Relire la période" title="Relire la période"><span aria-hidden="true">▶</span></button>
-          <button id="tlLive" class="xs tl-live on" aria-pressed="true" title="Suivre les attaques en temps réel"><i aria-hidden="true"></i> Direct</button>
-          <small id="tlStart" class="tl-edge"></small>
-          <div class="tl-track"><svg id="tlHist" viewBox="0 0 120 30" preserveAspectRatio="none" aria-hidden="true"></svg><input type="range" id="tlPos" min="0" max="1000" value="1000" aria-label="Position dans le temps"></div>
-          <small id="tlEnd" class="tl-edge"></small>
-          <select id="tlTrail" aria-label="Durée d'affichage des arcs"><option value="s">Traînée courte</option><option value="m">Traînée moyenne</option><option value="l">Traînée longue</option></select>
+          <div class="tl-ctrl">
+            <button id="tlPlay" class="tl-play" aria-label="Relire la période" title="Relire la période"><span aria-hidden="true">▶</span></button>
+            <button id="tlLive" class="tl-live on" aria-pressed="true" title="Suivre les attaques en temps réel"><i aria-hidden="true"></i> Direct</button>
+          </div>
+          <div class="tl-main">
+            <div class="tl-track" id="tlTrack">
+              <svg id="tlHist" viewBox="0 0 1000 40" preserveAspectRatio="none" aria-hidden="true"></svg>
+              <div class="tl-rail" aria-hidden="true"><div class="tl-fill"></div></div>
+              <div class="tl-cursor" aria-hidden="true"><span></span></div>
+              <div class="tl-hover hide" aria-hidden="true"><span class="tl-hl"></span><span class="tl-hb"></span></div>
+              <input type="range" id="tlPos" min="0" max="1000" value="1000" aria-label="Position dans le temps">
+            </div>
+            <div class="tl-ticks" id="tlTicks" aria-hidden="true"></div>
+          </div>
+          <div class="tl-trail" role="group" aria-label="Durée d'affichage des arcs" id="tlTrail"><span class="tl-tlab">Traînée</span><button type="button" data-trail="s">Courte</button><button type="button" data-trail="m">Moyenne</button><button type="button" data-trail="l">Longue</button></div>
         </div>
         <div id="mapInfo" class="map-info hide" aria-live="polite"></div>
       </div>

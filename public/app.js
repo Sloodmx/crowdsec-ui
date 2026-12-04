@@ -572,13 +572,16 @@ document.addEventListener('click', e => { const x = e.target.closest('[data-xf]'
    DASHBOARD
    ===================================================================== */
 const topN = (a, f, n = 8) => { const m = {}; a.forEach(x => { const k = f(x); if (k) m[k] = (m[k] || 0) + 1; }); return Object.entries(m).sort((a, b) => b[1] - a[1]).slice(0, n); };
+/** IPs ayant une décision active (mémorisé par jeu de données). */
+const BANNED = new WeakMap();
+const bannedSet = () => { let b = BANNED.get(D); if (!b) BANNED.set(D, b = new Set((D.decisions || []).map(d => d.value))); return b; };
 /** Classement : barres de proportion, filtrage croisé au clic (xf), bouton de ban rapide (ban). */
 function list(title, r, { ban = false, fmt: f = k => esc(k), xf = null } = {}) {
   const mx = r[0] ? r[0][1] : 1, tot = r.reduce((s, [, v]) => s + v, 0) || 1;
   return `<div class="c"><h3>${t(title)}</h3><div class="rows">${r.map(([k, v], i) => {
     const lbl = f(k), x = xf ? xf(k) : null;
     return `<div class="row"><span class="row-k"><b class="rank">${i + 1}</b>${x ? `<button class="row-link" data-xf="${esc(x)}" title="${t('Cliquer pour filtrer')}">${lbl}</button>` : `<span class="row-label">${lbl}</span>`}</span>
-      <span class="row-v">${fmt(v)} <small>${(v / tot * 100).toFixed(0)}%</small>${ban ? `<button class="red xs w" data-qban="${esc(k)}" aria-label="${t('Bannir')} ${esc(k)}">ban</button>` : ''}</span><i style="width:${v / mx * 100}%"></i></div>`;
+      <span class="row-v">${fmt(v)} <small>${(v / tot * 100).toFixed(0)}%</small>${ban ? (bannedSet().has(k) ? `<button class="dec-pill on" data-xf="dec|ip=${esc(qv(k))}" title="${t('Voir les décisions actives')}">${ICO.shield}<span>${t('Banni')}</span></button>` : `<button class="red xs w" data-qban="${esc(k)}" aria-label="${t('Bannir')} ${esc(k)}">ban</button>`) : ''}</span><i style="width:${v / mx * 100}%"></i></div>`;
   }).join('') || `<div class="empty">${t('Aucune donnée')}</div>`}</div></div>`;
 }
 RENDER.dash = function renderDash() {
@@ -642,7 +645,7 @@ async function postBan(body) {
 }
 async function unbanDecision(id, value) {
   if (!await confirmDlg({ title: t('Débannir cette décision ?'), target: [[t('Valeur'), value], [t('Identifiant'), '#' + id]], ok: t('Débannir'), danger: true })) return false;
-  try { await api('DELETE', '/api/decision/' + id); toast(t('IP débannie') + ' : ' + (value || '#' + id)); load(); return true; } catch (e) { fail(e); return false; }
+  try { await api('DELETE', /^\d+$/.test(id) ? '/api/decision/' + id : '/api/unban?ip=' + encodeURIComponent(value)); toast(t('IP débannie') + ' : ' + (value || '#' + id)); load(); return true; } catch (e) { fail(e); return false; }
 }
 async function alQuickDlg(ip) {
   let lists = LOADERS.al.data?.lists;
@@ -1393,7 +1396,7 @@ MAP.mode = ls.get('mapMode', 'arcs');
    nouvelles alertes apparaissent à leur arrivée. Mode relecture : lecture/pause,
    vitesse, déplacement libre sur l'histogramme ; la choroplèthe se cumule jusqu'au curseur.
    --------------------------------------------------------------------- */
-const MAP_W = 960, MAP_H = 500, TL_BINS = 120, TL_MAX_ARCS = 220, SVGNS = 'http://www.w3.org/2000/svg';
+const MAP_W = 960, MAP_H = 500, TL_BINS = 160, TL_MAX_ARCS = 220, SVGNS = 'http://www.w3.org/2000/svg';
 const TL_TRAILS = { s: .03, m: .08, l: .2 };
 const TL = { ev: [], ts: [], t0: 0, t1: 0, cur: 0, live: true, playing: false, raf: 0, last: 0, els: new Map(), sp: null, built: false, bin: -1, colorAt: 0, panelAt: 0, liveT: 0, pulses: 0, spd: 1 };
 /** Courbe quadratique bombée vers le haut, hauteur proportionnelle à la distance, bornée au cadre. */
@@ -1408,7 +1411,7 @@ function flatArc(a, b) {
   const cy = Math.min(Math.max((a[1] + b[1]) / 2 + ny * lift, 4), MAP_H - 4);
   return `M${a[0].toFixed(1)},${a[1].toFixed(1)}Q${cx.toFixed(1)},${cy.toFixed(1)} ${b[0].toFixed(1)},${b[1].toFixed(1)}`;
 }
-const tlTrail = () => Math.max((TL.t1 - TL.t0) * (TL_TRAILS[$('#tlTrail').value] || TL_TRAILS.m), 60000);
+const tlTrail = () => Math.max((TL.t1 - TL.t0) * (TL_TRAILS[TL.trail] || TL_TRAILS.m), 60000);
 function tlBuild(A, sp) {
   const ev = [], seen = new Set();
   for (const a of A) {
@@ -1430,17 +1433,26 @@ function tlBuild(A, sp) {
   TL.cur = Math.min(Math.max(TL.cur || TL.t1, TL.t0), TL.t1);
   // Les arcs déjà affichés dont l'alerte a disparu (changement de période) sont retirés au prochain dessin.
   tlHist(); tlUi(); syncMapChips();
-  $('#tlStart').textContent = dtEdge(TL.t0); $('#tlEnd').textContent = dtEdge(TL.t1);
   const fresh = TL.built; TL.built = true;
   return fresh;
 }
 function tlClear() { for (const g of TL.els.values()) { g.arc.remove(); g.hit.remove(); } TL.els.clear(); }
+/** Courbe d'activité lissée de la barre de temps + graduations. La partie « jouée » est découpée par un clipPath. */
 function tlHist() {
   const svg = $('#tlHist'); if (!svg) return;
-  const span = TL.t1 - TL.t0 || 1, bins = new Array(TL_BINS).fill(0);
-  for (const tm of TL.ts) { if (tm < TL.t0) continue; bins[Math.min(TL_BINS - 1, Math.floor((tm - TL.t0) / span * TL_BINS))]++; }
-  const max = Math.max(1, ...bins);
-  svg.innerHTML = bins.map((n, i) => n ? `<rect class="tl-bar" data-b="${i}" x="${i + .12}" width=".76" y="${(30 - Math.max(1.5, 28 * Math.sqrt(n / max))).toFixed(2)}" height="${Math.max(1.5, 28 * Math.sqrt(n / max)).toFixed(2)}"><title>${fmt(n)} ${t('alertes')}</title></rect>` : '').join('');
+  const span = TL.t1 - TL.t0 || 1, N = TL_BINS, bins = new Array(N).fill(0);
+  for (const tm of TL.ts) { if (tm < TL.t0) continue; bins[Math.min(N - 1, Math.floor((tm - TL.t0) / span * N))]++; }
+  TL.bins = bins;
+  const max = Math.max(1, ...bins), y = n => 39 - 33 * Math.sqrt(n / max);
+  const pts = bins.map((n, i) => [(i + .5) / N * 1000, y(n)]);
+  pts.unshift([0, pts[0][1]]); pts.push([1000, pts[pts.length - 1][1]]);
+  const area = d3.area().x(p => p[0]).y0(40).y1(p => p[1]).curve(d3.curveMonotoneX)(pts), line = d3.line().x(p => p[0]).y(p => p[1]).curve(d3.curveMonotoneX)(pts);
+  svg.innerHTML = `<defs><linearGradient id="tlGm" class="tl-gm" x1="0" y1="0" x2="0" y2="1"><stop offset="0"/><stop offset="1"/></linearGradient><linearGradient id="tlGa" class="tl-ga" x1="0" y1="0" x2="0" y2="1"><stop offset="0"/><stop offset="1"/></linearGradient><clipPath id="tlClip"><rect id="tlClipR" x="0" y="0" width="0" height="40"/></clipPath></defs>
+    <path class="tl-area" fill="url(#tlGm)" d="${area}"/><path class="tl-line" d="${line}"/>
+    <g clip-path="url(#tlClip)" class="tl-played"><path class="tl-area" fill="url(#tlGa)" d="${area}"/><path class="tl-line" d="${line}"/></g>`;
+  // Graduations : 5 repères ; heure seule si la période tient dans une journée.
+  const short = span <= 26 * 36e5;
+  $('#tlTicks').innerHTML = [0, .25, .5, .75, 1].map(f => { const d = new Date(TL.t0 + f * span); return `<span style="left:${f * 100}%">${esc(short ? d.toLocaleTimeString(DTL(), { hour: '2-digit', minute: '2-digit' }) : dtEdge(d))}</span>`; }).join('');
   TL.bin = -1;
 }
 function tlPulse(x, y, color, cls, delay) {
@@ -1496,8 +1508,8 @@ function tlDraw(fresh) {
   // Curseur, libellé, histogramme joué.
   const span = TL.t1 - TL.t0 || 1, pos = $('#tlPos');
   if (pos && document.activeElement !== pos) pos.value = String(Math.round((TL.cur - TL.t0) / span * 1000));
-  const b = Math.floor((TL.cur - TL.t0) / span * TL_BINS);
-  if (b !== TL.bin) { TL.bin = b; $$('#tlHist .tl-bar').forEach(r => r.classList.toggle('on', +r.dataset.b <= b)); }
+  const fr = Math.min(1, Math.max(0, (TL.cur - TL.t0) / span));
+  if (Math.abs(fr - TL.bin) > .0005) { TL.bin = fr; $('#mapTl').style.setProperty('--p', fr.toFixed(4)); $('#tlClipR')?.setAttribute('width', (fr * 1000).toFixed(1)); }
   const lbl = $('#tlTime');
   if (lbl) { lbl.innerHTML = (TL.live ? `<b class="tl-now"><i></i>${t('En direct')}</b>` : '') + `<span>${esc(dtPill(TL.cur))}</span>`; lbl.title = fmt(shown) + ' ' + t('arcs'); }
   if (!TL.playing || nowMs - TL.panelAt > 250 || atEnd) { TL.panelAt = nowMs; tlPanels(hi); }
@@ -1598,8 +1610,19 @@ $('#tlPos').addEventListener('input', e => {
 $('#tlPos').addEventListener('change', () => $('#tlPos').blur());
 TL.spd = [0.5, 1, 2, 4].includes(+ls.get('tlSpd', '1')) ? +ls.get('tlSpd', '1') : 1;
 setMapMode(MAP.mode); syncMapChips();
-$('#tlTrail').value = ls.get('tlTrail', 'm');
-$('#tlTrail').onchange = e => { ls.set('tlTrail', e.target.value); tlDraw(false); };
+TL.trail = TL_TRAILS[ls.get('tlTrail', 'm')] ? ls.get('tlTrail', 'm') : 'm';
+const paintTrail = () => $$('[data-trail]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.trail === TL.trail)));
+paintTrail();
+document.addEventListener('click', e => { const b = e.target.closest('[data-trail]'); if (!b) return; TL.trail = b.dataset.trail; ls.set('tlTrail', TL.trail); paintTrail(); tlDraw(false); });
+// Survol de la barre : date et nombre d'alertes à cet endroit.
+$('#tlTrack').addEventListener('pointermove', e => {
+  const r = e.currentTarget.getBoundingClientRect(), f = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), h = $('#tlTrack .tl-hover');
+  if (!TL.bins) return;
+  const i = Math.min(TL_BINS - 1, Math.floor(f * TL_BINS)), tm = TL.t0 + f * (TL.t1 - TL.t0);
+  h.classList.remove('hide'); h.style.left = (f * 100) + '%'; h.classList.toggle('flip', f > .82); h.classList.toggle('flipl', f < .12);
+  h.querySelector('.tl-hb').innerHTML = `${esc(dtEdge(tm))} · <b>${fmt(TL.bins[i])}</b> ${t('alertes')}`;
+});
+$('#tlTrack').addEventListener('pointerleave', () => $('#tlTrack .tl-hover').classList.add('hide'));
 // Raccourci : espace = lecture/pause quand le focus est dans la barre de temps.
 $('#mapTl').addEventListener('keydown', e => { if (e.key === ' ' && e.target.tagName !== 'BUTTON' && e.target.tagName !== 'SELECT') { e.preventDefault(); TL.playing ? tlPause() : tlPlay(); } });
 // En direct : le temps avance (les arcs s'estompent) même sans nouvelle donnée.
