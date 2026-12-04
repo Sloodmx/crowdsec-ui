@@ -85,6 +85,27 @@
     'canal manquant': 'missing channel', 'Erreur interne (voir les logs du conteneur)': 'Internal error (see container logs)', 'Résolution DNS échouée': 'DNS resolution failed', 'Résolution DNS partielle': 'Partial DNS resolution',
     'Socket Docker introuvable': 'Docker socket not found',
     'Annuler': 'Cancel', 'Se déconnecter': 'Sign out', 'Administrateur': 'Administrator', 'Lecture seule': 'Read-only', 'Session expirée': 'Session expired', 'Non authentifié': 'Not authenticated', 'Identifiant ou mot de passe incorrect': 'Incorrect username or password', 'Bannir votre propre IP ?': 'Ban your own IP?', 'Bannir quand même': 'Ban anyway', 'Annulé': 'Cancelled', 'Ban refusé : plage trop large (minimum /8 en IPv4, /32 en IPv6)': 'Ban refused: range too broad (minimum /8 for IPv4, /32 for IPv6)', 'Plage trop large (minimum /8 en IPv4, /32 en IPv6)': 'Range too broad (minimum /8 for IPv4, /32 for IPv6)', 'Pays et AS fournis par ipwho.is (IP inconnue des alertes CrowdSec).': 'Country and AS provided by ipwho.is (IP not found in CrowdSec alerts).', 'Date du ban': 'Ban date', 'Durée restante': 'Time left', 'échec': 'failed', 'Confirmer': 'Confirm', 'Valider': 'OK', 'Pays inconnu': 'Unknown country',
+    // v3 : navigation façon Console, en-têtes de page, visualiseur, vues enregistrées
+    'Vue d\'ensemble': 'Overview', 'Blocklists externes': 'External blocklists', 'Menaces': 'Threats', 'Security Engine': 'Security Engine', 'Fil d\'Ariane': 'Breadcrumb', 'Compte': 'Account', 'Affichage': 'Display',
+    'Rechercher une IP, un scénario, un pays…': 'Search an IP, a scenario, a country…',
+    'Vue d\'ensemble de l\'activité détectée par vos Security Engines.': 'Overview of the activity detected by your Security Engines.',
+    'Origine géographique des attaques et trajectoires vers votre serveur.': 'Geographic origin of attacks and their paths to your server.',
+    'Explorez les alertes : filtrez par IP, AS, pays, scénario, machine et période.': 'Explore alerts: filter by IP, AS, country, scenario, machine and time range.',
+    'Décisions de remédiation actives (ban, captcha, throttle) appliquées par vos bouncers.': 'Active remediation decisions (ban, captcha, throttle) enforced by your bouncers.',
+    'Tendances historiques, récidivistes et comparaison avec la période précédente.': 'Historical trends, repeat offenders and comparison with the previous period.',
+    'Métriques Prometheus des Security Engines : acquisition, parsers, scénarios et LAPI.': 'Security Engine Prometheus metrics: acquisition, parsers, scenarios and LAPI.',
+    'IP, plages et domaines qui ne doivent jamais être bloqués.': 'IPs, ranges and domains that must never be blocked.',
+    'Import de listes publiques d\'IP malveillantes sous forme de décisions.': 'Import public lists of malicious IPs as decisions.',
+    'Canaux et règles d\'envoi des alertes (ntfy, Gotify, webhook, Apprise).': 'Alert delivery channels and rules (ntfy, Gotify, webhook, Apprise).',
+    'Langue, apparence et position du serveur.': 'Language, appearance and server location.',
+    'Visualiseur': 'Visualizer', 'Inclure / exclure en un clic': 'One-click include / exclude', 'IP source': 'Source IP', 'AS source': 'Source AS', 'Machines': 'Machines',
+    'Inclure': 'Include', 'Exclure': 'Exclude', 'Retirer le filtre': 'Remove filter', 'Retirer l\'exclusion': 'Remove exclusion', 'Afficher moins': 'Show less',
+    'Groupé par IP': 'Grouped by IP', 'Sans doublons': 'No duplicates', 'Sans infobulles': 'No tooltips', 'jours': 'days', '(aucun filtre)': '(no filter)',
+    'Vues enregistrées': 'Saved views', 'Appliquer': 'Apply', 'par défaut': 'default', 'Définir par défaut': 'Set as default', 'Retirer le statut par défaut': 'Unset default', 'Renommer': 'Rename',
+    'Aucune vue enregistrée. Filtrez la page puis enregistrez la vue pour la retrouver en un clic.': 'No saved views yet. Filter the page, then save the view to get it back in one click.',
+    'Enregistrer la vue…': 'Save view…', 'Enregistrer la vue': 'Save view', 'Copier le lien': 'Copy link', 'Vue appliquée': 'View applied', 'Vue enregistrée': 'View saved', 'Vue renommée': 'View renamed', 'Vue supprimée': 'View deleted',
+    'Appliquer par défaut à l\'ouverture de la page': 'Apply by default when the page opens', 'Contenu de la vue': 'View content', 'Remplacer': 'Replace',
+    'Une vue porte déjà ce nom : elle sera remplacée.': 'A view with this name already exists: it will be replaced.', 'Renommer la vue': 'Rename view', 'Nouveau nom': 'New name', 'Supprimer la vue enregistrée ?': 'Delete saved view?',
   };
 
   // Anglais par défaut ; le français reste disponible et mémorisé dans le navigateur.

@@ -13,21 +13,23 @@
 <div class="app-shell">
 <div id="sbOverlay" class="overlay-bg hide"></div>
 
-<!-- ======================= SIDEBAR ======================= -->
+<!-- ======================= SIDEBAR (navigation groupée façon Console) ======================= -->
 <aside id="sidebar" class="sidebar" aria-label="Menu">
   <div class="sidebar-header">
-    <div class="brand"><div class="brand-mark" data-ico="allow" aria-hidden="true"></div><div class="brand-name">CrowdSec<span>Web UI <span id="appVer" style="display:inline;letter-spacing:0;text-transform:none"></span></span></div></div>
+    <div class="brand"><div class="brand-mark" data-ico="allow" aria-hidden="true"></div><div class="brand-name">CrowdSec<span>Web UI <span id="appVer" class="brand-ver"></span></span></div></div>
     <button id="sbClose" class="icon-btn mobile-only" title="Fermer" aria-label="Fermer"><span data-ico="close"></span></button>
   </div>
   <nav class="nav" aria-label="Navigation principale">
-    <p class="nav-group">Surveillance</p>
+    <p class="nav-group" data-group="overview">Vue d'ensemble</p>
     <button data-t="dash" class="nav-item on" aria-current="page"><span class="nav-ico" data-ico="dash"></span><span>Dashboard</span></button>
     <button data-t="map" class="nav-item"><span class="nav-ico" data-ico="map"></span><span>Carte mondiale</span></button>
-    <button data-t="alr" class="nav-item"><span class="nav-ico" data-ico="alerts"></span><span>Alertes</span></button>
-    <button data-t="dec" class="nav-item"><span class="nav-ico" data-ico="ban"></span><span>Décisions</span></button>
+    <p class="nav-group" data-group="threats">Menaces</p>
+    <button data-t="alr" class="nav-item"><span class="nav-ico" data-ico="alerts"></span><span>Alertes</span><span class="nav-count" id="ncAlr"></span></button>
+    <button data-t="dec" class="nav-item"><span class="nav-ico" data-ico="ban"></span><span>Décisions</span><span class="nav-count" id="ncDec"></span></button>
     <button data-t="hs" class="nav-item"><span class="nav-ico" data-ico="history"></span><span>Statistiques</span></button>
+    <p class="nav-group" data-group="engine">Security Engine</p>
     <button data-t="mt" class="nav-item"><span class="nav-ico" data-ico="metrics"></span><span>Métriques</span></button>
-    <p class="nav-group">Configuration</p>
+    <p class="nav-group" data-group="config">Configuration</p>
     <button data-t="al" class="nav-item"><span class="nav-ico" data-ico="allow"></span><span>Allowlists</span></button>
     <button data-t="bl" class="nav-item"><span class="nav-ico" data-ico="block"></span><span>Blocklists</span></button>
     <button data-t="nf" class="nav-item"><span class="nav-ico" data-ico="notif"></span><span>Notifications</span></button>
@@ -35,35 +37,56 @@
   </nav>
   <div class="sidebar-footer">
     <div class="health" id="health" role="status" aria-live="polite">
-      <div class="health-title"><p class="sidebar-label">État</p><span class="sidebar-mono" id="sbStatus" style="margin:0">Connexion…</span></div>
+      <div class="health-title"><p class="sidebar-label">État</p><span class="sidebar-mono" id="sbStatus">Connexion…</span></div>
       <div class="hrow" id="hLapi"><span class="dot"></span><span class="hl">LAPI</span><span class="hv">…</span></div>
       <div class="hrow" id="hDocker"><span class="dot"></span><span class="hl">Docker / cscli</span><span class="hv">…</span></div>
       <div class="hrow" id="hStats"><span class="dot"></span><span class="hl">Collecte stats</span><span class="hv">…</span></div>
       <div class="hrow" id="hDdns"><span class="dot"></span><span class="hl">DDNS</span><span class="hv">…</span></div>
       <div class="hrow" id="hBl"><span class="dot"></span><span class="hl">Blocklists</span><span class="hv">…</span></div>
     </div>
-    <div class="user-box hide" id="userBox">
-      <div class="who"><b id="whoUser"></b><small id="whoRole"></small></div>
-      <button id="logout" class="icon-btn" title="Se déconnecter" aria-label="Se déconnecter"><span data-ico="logout"></span></button>
-    </div>
   </div>
 </aside>
 
 <main class="main">
+  <!-- ======================= BARRE SUPÉRIEURE ======================= -->
   <header class="topbar">
     <button id="sbOpen" class="icon-btn mobile-only" title="Menu" aria-label="Menu" aria-controls="sidebar" aria-expanded="false"><span data-ico="menu"></span></button>
-    <h1 id="pageTitle" class="page-title">Dashboard</h1>
+    <nav class="crumb" aria-label="Fil d'Ariane"><span class="crumb-org"><span class="crumb-dot" id="crumbDot"></span>CrowdSec</span><span class="crumb-sep" aria-hidden="true">/</span><span id="crumbGroup" class="crumb-grp"></span><span class="crumb-sep crumb-sep2" aria-hidden="true">/</span><span id="crumbPage" class="crumb-page" aria-current="page"></span></nav>
+    <form class="gsearch" id="gsForm" role="search"><span data-ico="search" aria-hidden="true"></span><input id="gs" type="search" placeholder="Rechercher une IP, un scénario, un pays…" aria-label="Rechercher une IP, un scénario, un pays…" spellcheck="false" autocomplete="off"><kbd>/</kbd></form>
     <div class="topbar-actions">
-      <label class="check ext-toggle" title="Inclure les external blocklists (blocklist-import, lists)"><input type="checkbox" id="ext"><span>Inclure les external blocklists</span><span id="extCount" class="badge sim" hidden></span></label>
+      <label class="check ext-toggle" title="Inclure les external blocklists (blocklist-import, lists)"><input type="checkbox" id="ext"><span class="ext-l">Inclure les external blocklists</span><span class="ext-s">Blocklists externes</span><span id="extCount" class="badge sim" hidden></span></label>
       <select id="rg" title="Période" aria-label="Période"><option value="1">1 h</option><option value="24">24 h</option><option value="48" selected>48 h</option><option value="168">7 j</option><option value="720">30 j</option></select>
       <button id="rf" class="icon-btn" title="Rafraîchir" aria-label="Rafraîchir"><span data-ico="refresh"></span></button>
       <button id="th" class="icon-btn" title="Thème" aria-label="Thème"><span data-ico="theme"></span></button>
+      <div class="user-menu hide" id="userBox">
+        <button id="userBtn" class="user-btn" aria-haspopup="true" aria-expanded="false" aria-controls="userPop" title="Compte"><span class="avatar" id="userAv" aria-hidden="true"></span><span class="user-btn-name" id="whoUserTop"></span><span data-ico="chev" class="chev" aria-hidden="true"></span></button>
+        <div class="pop user-pop hide" id="userPop">
+          <div class="who"><b id="whoUser"></b><small id="whoRole"></small></div>
+          <button class="pop-item" data-t="st"><span data-ico="settings"></span><span>Paramètres</span></button>
+          <button id="logout" class="pop-item" title="Se déconnecter"><span data-ico="logout"></span><span>Se déconnecter</span></button>
+        </div>
+      </div>
     </div>
   </header>
 
   <div class="content" id="content" tabindex="-1">
     <div class="ro-banner" role="note"><span data-ico="shield"></span><span>Mode lecture seule : les actions de modification sont désactivées.</span></div>
     <div id="msg" role="alert"></div>
+
+    <!-- ======================= EN-TÊTE DE PAGE (titre, description, actions) ======================= -->
+    <div class="page-head" id="pageHead">
+      <div class="ph-text">
+        <h1 id="pageTitle" class="page-title">Dashboard</h1>
+        <p id="pageDesc" class="page-desc"></p>
+      </div>
+      <div class="ph-actions" id="pageActions">
+        <div class="pa hide" data-pa="map"><div class="sv" data-sv="map"></div></div>
+        <div class="pa hide" data-pa="alr"><div class="sv" data-sv="alr"></div><div class="btn-group"><button id="alrExport" title="Exporter CSV"><span data-ico="download"></span><span>Exporter CSV</span></button><button id="alrExportJ" title="Exporter JSON"><span>JSON</span></button></div></div>
+        <div class="pa hide" data-pa="dec"><div class="sv" data-sv="dec"></div><div class="btn-group"><button id="decExport" title="Exporter CSV"><span data-ico="download"></span><span>Exporter CSV</span></button><button id="decExportJ" title="Exporter JSON"><span>JSON</span></button></div></div>
+        <div class="pa hide" data-pa="hs"><div class="sv" data-sv="hs"></div><select id="hr" aria-label="Période"><option value="7">7 jours</option><option value="30" selected>30 jours</option><option value="90">90 jours</option></select></div>
+        <div class="pa hide" data-pa="mt"><label class="inline-field" for="mts"><span>Source</span><select id="mts" class="w-md"></select></label></div>
+      </div>
+    </div>
 
     <!-- ======================= DASHBOARD ======================= -->
     <section id="dash" class="stack">
@@ -85,7 +108,7 @@
 
     <!-- ======================= CARTE ======================= -->
     <section id="map" class="stack hide">
-      <div class="c" style="padding:0;overflow:hidden">
+      <div class="c flush">
         <div class="map-head">
           <h3><span data-ico="map"></span> Carte mondiale</h3>
           <div class="ml-auto toolbar" style="align-items:center">
@@ -98,8 +121,8 @@
       </div>
       <div class="c lg" id="lg"></div>
       <div class="c">
-        <div class="card-head"><h3><span data-ico="alerts"></span> Attaques de la période</h3><span id="mapCnt" class="tx-muted" style="font-size:12.5px"></span>
-          <div class="ml-auto toolbar" style="align-items:center"><span id="mapCf"></span><input id="mq" placeholder="Filtrer : IP, pays, AS, scénario…" aria-label="Filtrer : IP, pays, AS, scénario…" style="width:240px"></div></div>
+        <div class="card-head"><h3><span data-ico="alerts"></span> Attaques de la période</h3><span id="mapCnt" class="counter"></span>
+          <div class="ml-auto toolbar" style="align-items:center"><span id="mapCf"></span><input id="mq" type="search" placeholder="Filtrer : IP, pays, AS, scénario…" aria-label="Filtrer : IP, pays, AS, scénario…" class="w-lg"></div></div>
         <div class="tw"><table id="mapT"></table></div>
         <div id="mapPg" class="pager"></div>
       </div>
@@ -108,7 +131,7 @@
     <!-- ======================= DÉCISIONS ======================= -->
     <section id="dec" class="stack hide">
       <div class="c w">
-        <div class="card-head"><h3><span data-ico="ban"></span> Bannir une IP / plage</h3></div>
+        <div class="card-head"><h3><span data-ico="gavel"></span> Bannir une IP / plage</h3></div>
         <div class="toolbar">
           <div class="field grow"><label for="bi">Adresse IP ou CIDR</label><input id="bi" placeholder="1.2.3.4 ou 1.2.3.0/24" autocomplete="off" spellcheck="false"></div>
           <div class="field"><label for="bt">Type</label><select id="bt" class="w-md"><option>ban</option><option>captcha</option><option>throttle</option></select></div>
@@ -118,39 +141,55 @@
         </div>
         <datalist id="durList"><option value="1h"><option value="24h"><option value="7d"><option value="30d"></datalist>
       </div>
-      <div class="c">
-        <div class="card-head"><h3><span>Décisions actives (<span id="dn">0</span>)</span></h3>
-          <div class="ml-auto toolbar"><button id="decExport">Exporter CSV</button><button id="decExportJ">Exporter JSON</button></div></div>
-        <div class="toolbar">
-          <div class="field grow filter-box" id="dfBox"><input id="df" placeholder="filtre : ip:1.2 AND type:ban OR country:CN" aria-label="Filtre" spellcheck="false" autocomplete="off"><button class="xs on filter-active" data-clear="df" title="Effacer le filtre">Filtre actif ✕</button></div>
-          <label class="check"><input type="checkbox" id="dh"> Masquer les doublons</label>
+      <div class="viz">
+        <details class="facets" id="decViz" open>
+          <summary class="facets-h"><span data-ico="filter"></span><span>Visualiseur</span><span class="tx-muted facets-hint">Inclure / exclure en un clic</span></summary>
+          <div class="facets-body" id="decFacets"></div>
+        </details>
+        <div class="viz-main">
+          <div class="c">
+            <div class="card-head"><h3><span>Décisions actives (<span id="dn">0</span>)</span></h3></div>
+            <div class="toolbar">
+              <div class="field grow filter-box" id="dfBox"><span class="fb-ico" data-ico="search" aria-hidden="true"></span><input id="df" placeholder="filtre : ip:1.2 AND type:ban OR country:CN" aria-label="Filtre" spellcheck="false" autocomplete="off"><button class="xs on filter-active" data-clear="df" title="Effacer le filtre">Filtre actif ✕</button></div>
+              <label class="check"><input type="checkbox" id="dh"> Masquer les doublons</label>
+            </div>
+            <div class="syntax" data-target="df"><span>Champs :</span><button data-ins="ip:">ip:</button><button data-ins="type:">type:</button><button data-ins="scenario:">scenario:</button><button data-ins="origin:">origin:</button><button data-ins="country:">country:</button><button data-ins="as:">as:</button><span class="ops">AND · OR · = · &lt;&gt; · "…"</span></div>
+            <div class="tw" style="margin-top:14px"><table id="dt"></table></div>
+            <div id="dtMore" class="pager"></div>
+          </div>
         </div>
-        <div class="syntax" data-target="df"><span>Champs :</span><button data-ins="ip:">ip:</button><button data-ins="type:">type:</button><button data-ins="scenario:">scenario:</button><button data-ins="origin:">origin:</button><button data-ins="country:">country:</button><span class="ops">AND · OR · = · &lt;&gt; · "…"</span></div>
-        <div class="tw" style="margin-top:12px"><table id="dt"></table></div>
-        <div id="dtMore" class="pager"></div>
       </div>
     </section>
 
-    <!-- ======================= ALERTES ======================= -->
+    <!-- ======================= ALERTES (Visualizer) ======================= -->
     <section id="alr" class="stack hide">
-      <div class="c">
-        <div class="toolbar">
-          <div class="field grow filter-box" id="aqBox"><label for="aq">Requête</label><input id="aq" placeholder="scenario:ssh AND country:CN OR as:ovh" spellcheck="false" autocomplete="off"><button class="xs on filter-active" data-clear="aq" title="Effacer le filtre" style="top:calc(50% + 11px)">Filtre actif ✕</button></div>
+      <div class="viz">
+        <details class="facets" id="alrViz" open>
+          <summary class="facets-h"><span data-ico="filter"></span><span>Visualiseur</span><span class="tx-muted facets-hint">Inclure / exclure en un clic</span></summary>
+          <div class="facets-body" id="alrFacets"></div>
+        </details>
+        <div class="viz-main stack">
+          <div class="c">
+            <div class="toolbar">
+              <div class="field grow filter-box" id="aqBox"><label for="aq" class="sr-only">Requête</label><span class="fb-ico" data-ico="search" aria-hidden="true"></span><input id="aq" placeholder="scenario:ssh AND country:CN OR as:ovh" spellcheck="false" autocomplete="off"><button class="xs on filter-active" data-clear="aq" title="Effacer le filtre">Filtre actif ✕</button></div>
+            </div>
+            <div class="syntax" data-target="aq"><span>Champs :</span><button data-ins="ip:">ip:</button><button data-ins="scenario:">scenario:</button><button data-ins="country:">country:</button><button data-ins="as:">as:</button><button data-ins="machine:">machine:</button><button data-ins="origin:">origin:</button><button data-ins="decision:active">decision:</button><button data-ins="simulated:true">simulated:</button><span class="ops">AND · OR · = · &lt;&gt; · "…"</span></div>
+            <div class="range-row">
+              <span class="range-lbl"><span data-ico="clock" aria-hidden="true"></span>Période</span>
+              <div class="seg" role="group" aria-label="Période" id="alrRange"><button type="button" data-rgv="1">1 h</button><button type="button" data-rgv="24">24 h</button><button type="button" data-rgv="48">48 h</button><button type="button" data-rgv="168">7 j</button><button type="button" data-rgv="720">30 j</button></div>
+              <span id="ac" class="counter ml-auto"></span>
+            </div>
+          </div>
+          <div class="c flush">
+            <div class="tabs" role="tablist" aria-label="Affichage">
+              <button type="button" role="tab" id="alrTabList" data-agv="0" aria-selected="true">Alertes <span class="tab-count" id="alrTabN"></span></button>
+              <button type="button" role="tab" id="alrTabIp" data-agv="1" aria-selected="false">Grouper par IP <span class="tab-count" id="alrTabIpN"></span></button>
+            </div>
+            <label class="check sr-only"><input type="checkbox" id="ag" tabindex="-1" aria-hidden="true"> Grouper par IP</label>
+            <div class="tw tw-flush"><table id="at"></table></div>
+            <div id="atMore" class="pager pager-pad"></div>
+          </div>
         </div>
-        <div class="syntax" data-target="aq"><span>Champs :</span><button data-ins="ip:">ip:</button><button data-ins="scenario:">scenario:</button><button data-ins="country:">country:</button><button data-ins="as:">as:</button><button data-ins="machine:">machine:</button><button data-ins="origin:">origin:</button><button data-ins="decision:active">decision:</button><button data-ins="simulated:true">simulated:</button><span class="ops">AND · OR · = · &lt;&gt; · "…"</span></div>
-        <div class="toolbar" style="margin-top:12px">
-          <select id="aqf" aria-label="Filtres sauvegardés…"></select>
-          <button id="aqs" class="w">★ Sauver ce filtre</button>
-          <button id="aqd" class="icon-btn w" title="Supprimer le filtre sauvegardé" aria-label="Supprimer le filtre sauvegardé">✕</button>
-          <label class="check"><input type="checkbox" id="ag"> Grouper par IP</label>
-          <span id="ac" class="tx-muted" style="align-self:center;font-size:12.5px"></span>
-          <div class="ml-auto toolbar"><button id="alrExport">Exporter CSV</button><button id="alrExportJ">Exporter JSON</button></div>
-        </div>
-        <div id="aqk" class="chips" style="margin-top:12px"></div>
-      </div>
-      <div class="c">
-        <div class="tw"><table id="at"></table></div>
-        <div id="atMore" class="pager"></div>
       </div>
     </section>
 
@@ -159,7 +198,7 @@
       <div class="c" id="blc"><div class="empty">Chargement…</div></div>
       <div class="c">
         <div class="card-head"><h3>Flux (cochés = importés)</h3>
-          <div class="ml-auto toolbar"><input id="blq" placeholder="Rechercher un flux…" aria-label="Rechercher un flux…" class="w-md" style="width:200px">
+          <div class="ml-auto toolbar"><input id="blq" type="search" placeholder="Rechercher un flux…" aria-label="Rechercher un flux…" class="w-lg">
           <select id="blqs" aria-label="État"><option value="">Tous</option><option value="on">Actifs</option><option value="err">En erreur</option></select></div></div>
         <div class="tw"><table id="blt"></table></div>
       </div>
@@ -177,12 +216,7 @@
 
     <!-- ======================= STATISTIQUES ======================= -->
     <section id="hs" class="stack hide">
-      <div class="c">
-        <div class="toolbar">
-          <div class="field"><label for="hr">Période</label><select id="hr"><option value="7">7 jours</option><option value="30" selected>30 jours</option><option value="90">90 jours</option></select></div>
-          <span class="help" style="align-self:center;margin:0">Collecte horaire : l'historique se remplit dès le premier démarrage.</span>
-        </div>
-      </div>
+      <p class="help hs-help"><span data-ico="clock" aria-hidden="true"></span>Collecte horaire : l'historique se remplit dès le premier démarrage.</p>
       <div id="hc" class="stack"></div>
     </section>
 
@@ -207,7 +241,7 @@
         <div class="tw"><table id="nct"></table></div>
       </div>
       <div class="c">
-        <h3>Règles</h3>
+        <h3><span data-ico="activity"></span> Règles</h3>
         <div class="toolbar w" style="margin-bottom:14px">
           <div class="field"><label for="nrn">Nom</label><input id="nrn" placeholder="nom" class="w-md"></div>
           <div class="field"><label for="nrty">Type</label><select id="nrty"><option value="alert-threshold">Seuil d'alertes</option><option value="alert-spike">Pic d'alertes</option><option value="new-alert">Nouvelle alerte</option><option value="ip-ban">Nouveau ban</option><option value="new-cve">Nouveau CVE</option><option value="lapi-availability">Disponibilité LAPI</option></select></div>
@@ -220,8 +254,8 @@
         <div class="tw"><table id="nrt"></table></div>
       </div>
       <div class="c">
-        <div class="card-head"><h3>Historique d'envoi</h3>
-          <div class="ml-auto toolbar"><input id="nlq" placeholder="Rechercher…" aria-label="Rechercher…" class="w-md">
+        <div class="card-head"><h3><span data-ico="history"></span> Historique d'envoi</h3>
+          <div class="ml-auto toolbar"><input id="nlq" type="search" placeholder="Rechercher…" aria-label="Rechercher…" class="w-md">
           <select id="nls" aria-label="État"><option value="">Tous</option><option value="ok">ok</option><option value="échec">échec</option></select>
           <button id="nlc" class="red w">Vider l'historique</button></div></div>
         <div class="tw"><table id="nlg"></table></div>
@@ -268,7 +302,6 @@
 
     <!-- ======================= MÉTRIQUES ======================= -->
     <section id="mt" class="stack hide">
-      <div class="c"><div class="toolbar"><div class="field"><label for="mts">Source</label><select id="mts" class="w-md"></select></div></div></div>
       <div id="mtc" class="stack"></div>
     </section>
 
@@ -283,7 +316,7 @@
         <div class="c">
           <h3><span data-ico="map"></span> Position du serveur</h3>
           <p class="help" style="margin:0 0 10px">Détectée automatiquement à partir de l'IP du serveur.</p>
-          <div id="srvInfo" class="sidebar-mono" style="font-size:12px;white-space:normal;line-height:1.5">…</div>
+          <div id="srvInfo" class="sidebar-mono srv-info">…</div>
           <button id="srvRefresh" style="margin-top:12px">Actualiser</button>
         </div>
         <div class="c">

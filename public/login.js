@@ -14,13 +14,13 @@
       title: 'Sign in', sub: 'Enter your credentials to access the dashboard.', user: 'Username', pass: 'Password',
       remember: 'Remember me for 30 days', submit: 'Sign in', caps: 'Caps Lock is on.', show: 'Show password', hide: 'Hide password',
       required: 'Enter your username and password.', invalid: 'Incorrect username or password.', locked: 'Too many failed attempts. Try again in 10 minutes.',
-      network: 'Server unreachable. Check your connection.', busy: 'Signing in…', doc: 'Sign in · CrowdSec UI',
+      network: 'Server unreachable. Check your connection.', busy: 'Signing in…', doc: 'Sign in · CrowdSec UI', secure: 'Secure session',
     },
     fr: {
       title: 'Connexion', sub: 'Entre tes identifiants pour accéder au tableau de bord.', user: 'Identifiant', pass: 'Mot de passe',
       remember: 'Se souvenir de moi pendant 30 jours', submit: 'Se connecter', caps: 'Verrouillage des majuscules activé.', show: 'Afficher le mot de passe', hide: 'Masquer le mot de passe',
       required: 'Saisis ton identifiant et ton mot de passe.', invalid: 'Identifiant ou mot de passe incorrect.', locked: 'Trop de tentatives. Réessaie dans 10 minutes.',
-      network: 'Serveur injoignable. Vérifie ta connexion.', busy: 'Connexion…', doc: 'Connexion · CrowdSec UI',
+      network: 'Serveur injoignable. Vérifie ta connexion.', busy: 'Connexion…', doc: 'Connexion · CrowdSec UI', secure: 'Session sécurisée',
     },
   };
   let lang = ls.get('lang', 'en') === 'fr' ? 'fr' : 'en';
@@ -52,7 +52,9 @@
   /** Local redirect only (no open redirect). */
   const next = (() => {
     const n = new URLSearchParams(location.search).get('next') || '/';
-    return /^\/(?!\/)/.test(n) && !n.startsWith('/login') ? n : '/';
+    const ok = /^\/(?!\/)/.test(n) && !n.startsWith('/login') ? n : '/';
+    // Le fragment (#vue?filtre) d'un lien partagé est conservé par le navigateur lors de la redirection vers /login.
+    return ok.includes('#') || !/^#[a-z][\w-]*(\?.*)?$/.test(location.hash) ? ok : ok + location.hash;
   })();
 
   $('#loginForm').addEventListener('submit', async e => {
