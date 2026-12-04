@@ -28,7 +28,7 @@ A lightweight, self-hosted web dashboard for [CrowdSec](https://www.crowdsec.net
 ## Features
 
 ### Interface
-- **Console-like layout:** sidebar grouped by area (Overview, Threats, Security Engine, Configuration), breadcrumb top bar with a global search (an IP opens its details, any other text searches alerts; press `/` to focus it), a user menu, and a page header with a description and actions on every page. Navy, violet and orange theme with AA contrast, in dark, light or system mode.
+- **Console-like layout:** sidebar grouped by area (Overview, Threats, Security Engine, Configuration), breadcrumb top bar with a global search (an IP opens its details, any other text searches alerts; press `/` to focus it), a user menu, and a page header with a description and actions on every page. Neutral graphite theme with a restrained indigo accent and AA contrast, in dark, light or system mode.
 - **Saved views everywhere:** on Alerts, Decisions, World map and Statistics, save the current filters and options under a name, apply, rename or delete them, and mark one as the default view of the page.
 - **Shareable links:** the current filters are kept in the URL (e.g. `#alr?q=country%3DUS&g=1`), so a copied link opens the same view, even after signing in.
 
@@ -47,7 +47,7 @@ A lightweight, self-hosted web dashboard for [CrowdSec](https://www.crowdsec.net
 
 ### Security Engine
 These pages need the Docker socket: they run `cscli` inside the CrowdSec container.
-- **Security Engines:** log processors (machines) and remediation components (bouncers) as cards or tables, with online / stale / offline / pending status, versions (outdated ones are flagged) and last heartbeat or pull. Validate or delete machines, add or delete bouncers; a new bouncer's API key is shown once.
+- **Security Engines:** log processors (machines) and remediation components (bouncers) as cards or tables, with online / stale / offline / pending status, versions (outdated ones are flagged) and last heartbeat or pull. Add, validate or delete machines (a new machine's credentials are shown once, ready to paste into `local_api_credentials.yaml`), add or delete bouncers (a new bouncer's API key is shown once). Machines that never send a heartbeat (scripts, dashboards, this UI) are shown as *API client* instead of offline, and only CrowdSec agents are compared with the local engine version to flag outdated ones.
 - **Hub:** collections, parsers, scenarios, post-overflows, contexts and AppSec configs and rules, with search and status filters (installed, updates, tainted, local, available). Install, upgrade or remove items, update the hub index or upgrade everything. A detail drawer shows the description, labels (behaviour, MITRE ATT&CK, CVE, confidence), references, dependencies and the YAML source.
 - **Scenarios:** installed scenarios with their alert count, recent activity, last alert and simulation switch, including scenarios that only run on remote agents. Each scenario has a sheet with its recent alerts, top countries and IPs, and a link to all its alerts.
 - **Simulation & Console:** turn simulation mode on globally or per scenario, and manage the data shared with the CrowdSec Console (custom, manual, tainted, context, console management).
