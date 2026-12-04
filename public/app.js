@@ -273,6 +273,8 @@ let D = { alerts: [], decisions: [] }, tab = 'dash', loading = null;
 const dirty = new Set();               // vues dépendant de D à re-rendre quand elles deviennent visibles
 const DATA_VIEWS = ['dash', 'map', 'dec', 'alr'];
 const RENDER = {};                      // tab -> fonction de rendu
+const VIEW_HOOKS = {};                  // tab -> { onShow } pour les vues enregistrées par des modules
+const DATA_LISTENERS = [];              // rappels appelés après chaque chargement de /api/data
 const LOADERS = {};                     // tab -> { ttl, at, fetch, render }
 
 function renderActive() {
@@ -303,6 +305,7 @@ async function load() {
       hc.title = Object.entries(D.hidden?.origins || {}).map(([o, n]) => `${o} : ${fmt(n)}`).join(' · ');
       DATA_VIEWS.forEach(v => dirty.add(v));
       renderActive();
+      for (const f of DATA_LISTENERS) { try { f(D); } catch (x) { console.error(x); } }
       $('#sbStatus').textContent = clock();
       $('#sbStatus').title = D.ms ? `LAPI : ${(D.ms / 1000).toFixed(1)} s` + (D.stale ? ` · cache ${D.stale} s` : '') : '';
     } catch (e) {
@@ -331,6 +334,7 @@ function go(v, { focus } = {}) {
   hideTip();
   if (DATA_VIEWS.includes(v)) { if (v === 'map') { if (dirty.has('map') || !MAP.svg) renderMap(); } else renderActive(); if (v === 'alr') ensure('sf'); }
   else if (v === 'st') loadSettings(); else ensure(v);
+  try { VIEW_HOOKS[v]?.onShow?.(); } catch (e) { console.error(e); }
   if (focus) { const el = $(focus); el?.focus(); el?.closest('.filter-box')?.classList.add('flash'); setTimeout(() => el?.closest('.filter-box')?.classList.remove('flash'), 1300); }
 }
 document.addEventListener('click', e => { const b = e.target.closest('[data-t]'); if (b) go(b.dataset.t); });
@@ -1100,6 +1104,48 @@ $('#lang').onchange = e => {
 /* =====================================================================
    DÉMARRAGE
    ===================================================================== */
+/* =====================================================================
+   API D'EXTENSION (window.CSUI) — utilisée par les modules (ex. engine.js)
+   Un module s'enregistre de façon synchrone au chargement du script ; le démarrage
+   a lieu ensuite, sur DOMContentLoaded, pour que ses vues et ses textes soient pris en compte.
+   ===================================================================== */
+/**
+ * Enregistre une nouvelle vue : bouton dans la barre latérale, section, titre, chargeur avec cache.
+ * @param {object} v { id, title (texte source FR), group: 'monitor'|'config', icon (clé ICO ou SVG), html,
+ *                     loader?: { ttl, fetch(), render(), skeleton?() }, onShow?() , after?: id de la vue après laquelle insérer }
+ */
+function registerView(v) {
+  if (!/^[a-z][a-z0-9-]{1,30}$/.test(v.id) || TITLES[v.id]) throw new Error('registerView: id invalide ou déjà pris : ' + v.id);
+  TITLES[v.id] = v.title; TABS.push(v.id);
+  if (v.loader) LOADERS[v.id] = v.loader;
+  if (v.onShow) VIEW_HOOKS[v.id] = { onShow: v.onShow };
+  const sec = document.createElement('section');
+  sec.id = v.id; sec.className = 'stack hide'; sec.innerHTML = v.html || '';
+  $('#content').appendChild(sec);
+  const btn = document.createElement('button');
+  btn.dataset.t = v.id; btn.className = 'nav-item';
+  btn.innerHTML = `<span class="nav-ico">${ICO[v.icon] || v.icon || ''}</span><span>${esc(v.title)}</span>`;
+  const after = v.after && $(`.nav [data-t="${v.after}"]`);
+  if (after) after.after(btn);
+  else {
+    const groups = $$('.nav .nav-group');
+    const anchor = v.group === 'config' ? null : groups[1];          // fin de « Surveillance » = avant « Configuration »
+    anchor ? anchor.before(btn) : $('.nav').appendChild(btn);
+  }
+  sec.querySelectorAll('[data-ico]').forEach(el => { el.innerHTML = ICO[el.dataset.ico] || ''; });
+  return sec;
+}
+window.CSUI = Object.freeze({
+  registerView, go, ensure, load, api, t, T, tr, esc, fmt, fd, ago, toast, fail, showErr,
+  confirmDlg, promptDlg, openModal, closeModal, banDlg, ipDlg, showAlert, copyText,
+  cc, cname, flagImg, ccOf, cat, COL, ICO, list, topN, barChart, pagerHtml, pageSlice, pg, PG_RENDER,
+  onData: f => DATA_LISTENERS.push(f), get data() { return D; }, get tab() { return tab; }, ls,
+});
+
+/* =====================================================================
+   DÉMARRAGE (après le chargement des modules)
+   ===================================================================== */
+function start() {
 I18N.capture(); I18N.apply();
 $('#thSel').value = ls.get('th', 'dark'); applyTheme();
 $('#ext').checked = ls.get('ext', '0') === '1';
@@ -1111,4 +1157,6 @@ paintSnapshot(); load(); loadHealth(); loadMe();
 setInterval(() => { if (!document.hidden && !mdOpen()) load(); }, 60000);
 setInterval(() => { if (!document.hidden) loadHealth(); }, 30000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { load(); loadHealth(); } });
+}
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
 })();

@@ -34,13 +34,13 @@ try {
 } catch (e) { console.error('public/ introuvable :', e.message); }
 /* Version + anti-cache : index.html référence app.js?v=<empreinte>, donc tout nouveau déploiement
    force le navigateur à recharger les scripts et la feuille de style. */
-const VERSION = '2.3.0';
+const VERSION = '3.0.0';
 /* Pour index.html et login.html : références vers les ressources avec empreinte (?v=…) + version. */
 for (const page of ['/index.html', '/login.html']) {
   const idx = STATIC.get(page);
   if (!idx) continue;
   let html = idx.body.toString('utf8');
-  for (const f of ['/app.css', '/i18n.js', '/app.js', '/d3.min.js', '/topo.js', '/login.js']) { const a = STATIC.get(f); if (a) html = html.split(`"${f}"`).join(`"${f}?v=${a.etag.slice(1, 9)}"`); }
+  for (const f of ['/app.css', '/engine.css', '/i18n.js', '/app.js', '/engine.js', '/d3.min.js', '/topo.js', '/login.js']) { const a = STATIC.get(f); if (a) html = html.split(`"${f}"`).join(`"${f}?v=${a.etag.slice(1, 9)}"`); }
   html = html.replace('</head>', `<meta name="app-version" content="${VERSION}">\n</head>`);
   const body = Buffer.from(html);
   STATIC.set(page, { ...idx, body, gz: zlib.gzipSync(body), etag: '"' + crypto.createHash('sha1').update(body).digest('hex').slice(0, 16) + '"' });
