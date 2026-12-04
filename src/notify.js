@@ -3,7 +3,7 @@
 const C = require('./config');
 const store = require('./store');
 const { getData } = require('./lapi');
-const { bad, httpUrl, cleanText, intIn, HEADER_NAME, redact, singleFlight } = require('./util');
+const { bad, httpUrl, cleanText, intIn, HEADER_NAME, redact, singleFlight, isMetadataUrl } = require('./util');
 
 const FILE = 'notif.json';
 let notif = store.load(FILE, { channels: [], rules: [], log: [] });
@@ -41,7 +41,7 @@ async function sendN(ch, title, body) {
   else if (ch.type === 'apprise') { if (ch.k) H.Authorization = 'Bearer ' + ch.k; payload = { title, body }; }
   else { if (ch.k) H.Authorization = 'Bearer ' + ch.k; payload = { title, message: body }; }
   let r;
-  try { r = await fetch(url, { method: 'POST', headers: H, body: JSON.stringify(payload), signal: AbortSignal.timeout(10000) }); }
+  try { r = await fetch(url, { method: 'POST', headers: H, body: JSON.stringify(payload), redirect: 'manual', signal: AbortSignal.timeout(10000) }); }
   catch (e) { throw new Error(redact(e.cause?.code || e.cause?.message || e.message)); }
   if (!r.ok) throw new Error('HTTP ' + r.status);
 }
@@ -113,7 +113,7 @@ const hasChannel = id => notif.channels.some(c => c.id === id);
 async function op(b) {
   if (b.op === 'addChannel') {
     if (!TYPES.includes(b.type)) throw bad('Type de canal invalide');
-    if (!httpUrl(b.url)) throw bad('URL invalide (http(s)://…)');
+    if (!httpUrl(b.url) || isMetadataUrl(b.url)) throw bad('URL invalide (http(s)://…)');
     notif.channels.push({
       id: uid(), name: cleanText(b.name || b.type, 40), type: b.type, url: String(b.url).trim(), k: cleanText(b.k, 512),
       topic: b.type === 'ntfy' ? (cleanText(b.topic, 64) || 'crowdsec') : undefined, headers: parseHeaders(b.headers),
@@ -121,7 +121,7 @@ async function op(b) {
   } else if (b.op === 'updateChannel') {
     const c = notif.channels.find(x => x.id === b.id);
     if (!c) throw bad('Canal introuvable', 404);
-    if (b.url !== undefined) { if (!httpUrl(b.url)) throw bad('URL invalide'); c.url = String(b.url).trim(); }
+    if (b.url !== undefined) { if (!httpUrl(b.url) || isMetadataUrl(b.url)) throw bad('URL invalide'); c.url = String(b.url).trim(); }
     if (b.name !== undefined) c.name = cleanText(b.name, 40) || c.name;
     if (b.k !== undefined && b.k !== MASK) c.k = cleanText(b.k, 512);
     if (b.topic !== undefined && c.type === 'ntfy') c.topic = cleanText(b.topic, 64) || 'crowdsec';

@@ -67,7 +67,7 @@ A lightweight, self-hosted web dashboard for [CrowdSec](https://www.crowdsec.net
 - Docker and Docker Compose.
 - A running CrowdSec instance whose LAPI is reachable from the container.
 - For allowlist and DDNS writes: the UI must run **on the same host as the CrowdSec LAPI container**, with access to the Docker socket (it runs `cscli` through `docker exec`).
-- Outbound Internet access from the browser to load D3 and the world map from jsDelivr / unpkg and flag images from flagcdn.com. The server needs it to geolocate itself (`ipwho.is`) and to download blocklists.
+- Outbound Internet access from the browser to load the world map data from jsDelivr / unpkg and flag images from flagcdn.com. All JavaScript, including D3, is bundled and served locally. The server needs Internet access to geolocate itself (`ipwho.is`) and to download blocklists.
 
 ---
 
@@ -137,6 +137,9 @@ All settings are environment variables. Only the LAPI credentials are mandatory.
 | `METRICS_URLS` | (none) | `Name=URL;Name=URL` list of Prometheus endpoints. |
 | `MAP_SERVER_LAT` / `MAP_SERVER_LON` | auto | Force the server position on the map. |
 | `MAP_SERVER_NAME` | auto | Server name shown in the map tooltip. |
+| `TRUST_PROXY` | `false` | Set to `true` behind a reverse proxy: the client IP (rate limiting, audit, self-ban protection) is read from the last `X-Forwarded-For` hop. |
+| `ALLOWED_HOSTS` | (any) | Comma-separated list of accepted `Host` headers, e.g. `crowdsec.example.com,192.168.0.10`. Blocks DNS-rebinding attacks. |
+| `GEOIP_LOOKUP` | `true` | Set to `false` to never send unknown IPs to `ipwho.is` for country / AS lookup. |
 | `FEED_MAX_BYTES` | `26214400` | Maximum size of a downloaded blocklist (25 MB). |
 | `FEED_CONCURRENCY` | `3` | Blocklist feeds downloaded in parallel (1 to 8). |
 | `PORT` | `3000` | HTTP port inside the container. |
@@ -179,20 +182,22 @@ Community decisions from CAPI are always hidden.
 
 ## Security
 
-- **Authentication:** strict HTTP Basic parsing and constant-time credential comparison. A client IP is blocked for 10 minutes after 20 failed attempts.
+A full security audit was done for v2.2.0. See **[SECURITY.md](SECURITY.md)** for the threat model, the findings and their fixes, the accepted risks, a hardening checklist and how to report a vulnerability.
+
+In short:
+
+- **Authentication:** strict HTTP Basic parsing and constant-time credential comparison. A client IP is blocked for 10 minutes after 20 failed attempts; failures and lockouts are written to the audit log. Behind a reverse proxy, set `TRUST_PROXY=true`.
 - **CSRF protection:** every write request must carry the header `X-Requested-With: crowdsec-ui`. The UI sends it automatically. For scripts:
   ```bash
   curl -u admin:pass -H 'X-Requested-With: crowdsec-ui' -H 'Content-Type: application/json' \
        -X POST http://host:3000/api/ban -d '{"ip":"203.0.113.7","duration":"24h","type":"ban"}'
   ```
-- **Security headers:** strict `Content-Security-Policy` (no inline scripts), `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`.
-- **Secrets:** notification tokens and custom header values are never returned to the browser. They are masked in logs, error messages and the audit log. State files are written with `0600` permissions.
-- **Input validation:** IPs and CIDR ranges, durations (up to 3650 days), list names, URLs (`http` / `https` only), HTTP header names and values, and numeric ranges are all checked. Blocklist downloads are size-capped and run with limited concurrency.
-- **No shell:** `cscli` is executed through the Docker API with an argument array, never a shell string.
+- **Safe bans:** ranges broader than /8 (IPv4) or /32 (IPv6) are refused, and banning a range that contains your own IP needs an explicit confirmation (`"force": true` through the API).
+- **No third-party scripts:** D3 is bundled and TopoJSON is decoded by a small local module, so the Content-Security-Policy allows scripts from `'self'` only.
+- **Secrets:** notification tokens and custom header values are never returned to the browser, and are masked in logs and errors.
+- **Container:** the provided `docker-compose.yml` runs with a read-only filesystem, `no-new-privileges` and no Linux capabilities.
 
 > Mounting the Docker socket gives the container root-equivalent access to the host. Only expose the UI to trusted users, and use `READ_ONLY=true` or a read-only account where writes are not needed.
-
----
 
 ## API
 
@@ -243,8 +248,10 @@ src/
 public/
   index.html         markup
   app.css            design tokens and components (dark / light)
-  i18n.js            French / English strings
+  i18n.js            English / French strings
   app.js             application logic
+  topo.js            minimal TopoJSON decoder
+  d3.min.js          D3 v7.9.0 (bundled, ISC license)
 ```
 
 ---
@@ -304,4 +311,12 @@ Then open an issue with the output so the detection can be extended.
 Look at the LAPI time in the sidebar health panel. A high value, several seconds or more, usually means very large imported blocklists. Reduce overlapping feeds, or lower their volume with the *Max IPs* setting.
 
 ### The world map does not load
-The browser must be able to reach `cdn.jsdelivr.net` (D3, world-atlas) or `unpkg.com`.
+The browser must be able to reach `cdn.jsdelivr.net` or `unpkg.com` to download the world-atlas map data.
+
+### "EACCES" or "permission denied" on /data
+The container runs with `cap_drop: ALL`, so it can only write to a `./data` folder owned by root, which is the default when Docker creates it. Fix an existing folder with `sudo chown -R root:root ./data`.
+
+## Third-party software
+
+- [D3](https://d3js.org) v7.9.0, © 2010-2023 Mike Bostock, ISC license. It is bundled as `public/d3.min.js`.
+- Map data from [world-atlas](https://github.com/topojson/world-atlas) (Natural Earth, public domain), loaded at runtime.

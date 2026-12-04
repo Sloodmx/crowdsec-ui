@@ -84,7 +84,7 @@
     'URL invalide (http(s)://…)': 'Invalid URL (http(s)://…)', 'URL invalide': 'Invalid URL', 'Valeur invalide : IP, CIDR ou nom de domaine attendu': 'Invalid value: IP, CIDR or domain name expected',
     'canal manquant': 'missing channel', 'Erreur interne (voir les logs du conteneur)': 'Internal error (see container logs)', 'Résolution DNS échouée': 'DNS resolution failed', 'Résolution DNS partielle': 'Partial DNS resolution',
     'Socket Docker introuvable': 'Docker socket not found',
-    'Annuler': 'Cancel', 'Pays et AS fournis par ipwho.is (IP inconnue des alertes CrowdSec).': 'Country and AS provided by ipwho.is (IP not found in CrowdSec alerts).', 'Date du ban': 'Ban date', 'Durée restante': 'Time left', 'échec': 'failed', 'Confirmer': 'Confirm', 'Valider': 'OK', 'Pays inconnu': 'Unknown country',
+    'Annuler': 'Cancel', 'Bannir votre propre IP ?': 'Ban your own IP?', 'Bannir quand même': 'Ban anyway', 'Annulé': 'Cancelled', 'Ban refusé : plage trop large (minimum /8 en IPv4, /32 en IPv6)': 'Ban refused: range too broad (minimum /8 for IPv4, /32 for IPv6)', 'Plage trop large (minimum /8 en IPv4, /32 en IPv6)': 'Range too broad (minimum /8 for IPv4, /32 for IPv6)', 'Pays et AS fournis par ipwho.is (IP inconnue des alertes CrowdSec).': 'Country and AS provided by ipwho.is (IP not found in CrowdSec alerts).', 'Date du ban': 'Ban date', 'Durée restante': 'Time left', 'échec': 'failed', 'Confirmer': 'Confirm', 'Valider': 'OK', 'Pays inconnu': 'Unknown country',
   };
 
   // Anglais par défaut ; le français reste disponible et mémorisé dans le navigateur.
@@ -122,7 +122,7 @@
     ['Login LAPI refusé', 'LAPI login refused'], ['Réponse de login LAPI invalide', 'Invalid LAPI login response'], ["Échec de l'envoi : ", 'Delivery failed: '],
     ['En-tête réservé : ', 'Reserved header: '], ["Nom d'en-tête invalide : ", 'Invalid header name: '], ["Valeur d'en-tête invalide : ", 'Invalid header value: '],
     ['Réponse trop volumineuse', 'Response too large'], ['Allowlists indisponibles : ', 'Allowlists unavailable: '], ['Dédoublonnage LAPI : ', 'LAPI deduplication: '],
-    ['Conteneur ', 'Container '], ['Ban refusé', 'Ban refused'],
+    ['Conteneur ', 'Container '], ['Ban refusé : cette IP ou plage contient votre propre adresse', 'Ban refused: this IP or range contains your own address'], ['Ban refusé', 'Ban refused'],
   ];
   function tr(m) {
     m = String(m ?? '');
