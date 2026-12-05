@@ -10,13 +10,26 @@ const num = (v, d, min, max) => {
 };
 const optNum = v => (v !== undefined && v !== '' && Number.isFinite(+v) ? +v : null);
 
-module.exports = Object.freeze({
+/*
+ * Connexion modifiable depuis Paramètres (v3.6) : URL du LAPI, machine, clé bouncer, URLs de métriques.
+ * Valeurs par défaut = variables d'environnement ; une valeur enregistrée dans l'interface
+ * (DATA_DIR/connection.json) a priorité. Exposées par des accesseurs : le reste du code lit C.LAPI_URL etc.
+ * comme avant, et un changement s'applique sans redémarrage.
+ */
+const fs = require('fs');
+const CONN_KEYS = ['LAPI_URL', 'MACHINE_ID', 'MACHINE_PASSWORD', 'LAPI_BOUNCER_KEY', 'METRICS_URLS'];
+const ENV_CONN = {
+  LAPI_URL: (env.LAPI_URL || 'http://crowdsec:8080').replace(/\/+$/, ''), MACHINE_ID: env.MACHINE_ID || '', MACHINE_PASSWORD: env.MACHINE_PASSWORD || '',
+  LAPI_BOUNCER_KEY: env.LAPI_BOUNCER_KEY || '', METRICS_URLS: env.METRICS_URLS || '',
+};
+const CONN_FILE = path.join(env.DATA_DIR || '/data', 'connection.json');
+let UI_CONN = {};
+try { const j = JSON.parse(fs.readFileSync(CONN_FILE, 'utf8')); if (j && typeof j === 'object') for (const k of CONN_KEYS) if (typeof j[k] === 'string') UI_CONN[k] = j[k]; } catch {}
+const connGet = k => (UI_CONN[k] !== undefined ? UI_CONN[k] : ENV_CONN[k]);
+
+const C = {
   PORT: num(env.PORT, 3000, 1, 65535),
-  LAPI_URL: (env.LAPI_URL || 'http://crowdsec:8080').replace(/\/+$/, ''),
-  MACHINE_ID: env.MACHINE_ID || '',
-  MACHINE_PASSWORD: env.MACHINE_PASSWORD || '',
   UA: env.LAPI_USER_AGENT || 'curl/8.23.0',
-  LAPI_BOUNCER_KEY: env.LAPI_BOUNCER_KEY || '',
 
   AUTH_USER: env.AUTH_USER || '',
   AUTH_PASS: env.AUTH_PASS || '',
@@ -31,7 +44,6 @@ module.exports = Object.freeze({
 
   CROWDSEC_CONTAINER: env.CROWDSEC_CONTAINER || 'crowdsec',
   DOCKER_SOCKET: env.DOCKER_SOCKET || '/var/run/docker.sock',
-  METRICS_URLS: env.METRICS_URLS || '',
 
   MAP_SERVER_LAT: optNum(env.MAP_SERVER_LAT),
   MAP_SERVER_LON: optNum(env.MAP_SERVER_LON),
@@ -53,4 +65,14 @@ module.exports = Object.freeze({
   CTI_URL: env.CTI_URL || 'https://cti.api.crowdsec.net/v2/smoke/',
 
   PUBLIC_DIR: path.join(__dirname, '..', 'public'),
+};
+for (const k of CONN_KEYS) Object.defineProperty(C, k, { get: () => connGet(k), enumerable: true });
+/** Connexion : origine de chaque valeur, et mise à jour (null = revenir à la variable d'environnement). */
+C.conn = Object.freeze({
+  KEYS: CONN_KEYS, FILE: CONN_FILE,
+  source: k => (UI_CONN[k] !== undefined ? 'ui' : ENV_CONN[k] ? 'env' : 'none'),
+  envValue: k => ENV_CONN[k],
+  set(patch) { const next = { ...UI_CONN }; for (const [k, v] of Object.entries(patch)) { if (!CONN_KEYS.includes(k)) continue; if (v === null) delete next[k]; else next[k] = String(v); } UI_CONN = next; return { ...UI_CONN }; },
+  saved: () => ({ ...UI_CONN }),
 });
+module.exports = Object.freeze(C);

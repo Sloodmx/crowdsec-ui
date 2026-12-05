@@ -40,7 +40,7 @@ async function history() { if (!HIST || Date.now() - histAt > 10 * 6e4) { try { 
 
 C.registerView({
   id: 'sites', title: 'Sites', icon: 'globe', group: 'threats', after: 'alr', desc: 'Attaques par domaine visé : chemins, user-agents, statuts HTTP, pays et IPs.',
-  actions: `<label class="inline-field" for="siteRg"><span>${t('Période')}</span><select id="siteRg"><option value="1">1 h</option><option value="24">24 h</option><option value="48">48 h</option><option value="168">7 j</option><option value="720">30 j</option></select></label>`,
+  actions: `<label class="inline-field" for="siteRg"><span>${t('Période')}</span><select id="siteRg"><option value="1">1 h</option><option value="24">24 h</option><option value="48">48 h</option><option value="168">7 j</option><option value="720">30 j</option><option value="0">Tout</option></select></label>`,
   html: `<div class="c site-bar"><input id="siteQ" type="search" placeholder="Rechercher un site…" aria-label="Rechercher un site…"><p class="help" style="margin:0">Les sites viennent du contexte d'alerte (target_fqdn). Sans ce contexte, seul le service (http, ssh…) est connu.</p></div><div id="siteBody" class="stack"></div>`,
   onShow() { $('#siteRg').value = $('#rg').value; renderSites(); },
 });
@@ -59,7 +59,7 @@ function bySite(A) {
   return M;
 }
 function spark(A, w = 160, h = 34) {
-  const hrs = +$('#rg').value, N = hrs <= 48 ? Math.min(hrs, 48) : Math.ceil(hrs / 24), step = (hrs * 36e5) / N, now = Date.now(), b = new Array(N).fill(0);
+  const hrs = C.rangeH(), N = hrs <= 48 ? Math.min(hrs, 48) : Math.ceil(hrs / 24), step = (hrs * 36e5) / N, now = Date.now(), b = new Array(N).fill(0);
   for (const a of A) { const i = N - 1 - Math.floor((now - Date.parse(a.at)) / step); if (i >= 0 && i < N) b[i]++; }
   const mx = Math.max(1, ...b), pts = b.map((v, i) => `${(i / Math.max(1, N - 1) * w).toFixed(1)},${(h - 2 - v / mx * (h - 6)).toFixed(1)}`);
   return `<svg class="site-spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true"><polyline points="0,${h} ${pts.join(' ')} ${w},${h}" class="sp-a"/><polyline points="${pts.join(' ')}" class="sp-l"/></svg>`;
@@ -95,7 +95,7 @@ async function renderSite(name) {
   }
   const ips = M.ip.size, nb = [...M.ip.keys()].filter(ip => banned.has(ip)).length, ev = A.reduce((s, a) => s + (a.n || 0), 0);
   // Activité de la période, empilée par catégorie.
-  const hrs = +$('#rg').value, hourly = hrs <= 48, N = hourly ? hrs : Math.ceil(hrs / 24), step = hourly ? 36e5 : 864e5, now = Date.now();
+  const hrs = C.rangeH(), hourly = hrs <= 48, N = hourly ? hrs : Math.ceil(hrs / 24), step = hourly ? 36e5 : 864e5, now = Date.now();
   const cols = [...Array(N)].map((_, i) => { const s = new Date(now - (N - i) * step); return { v: {}, tip: s.toLocaleString(undefined, hourly ? { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' } : { weekday: 'short', day: 'numeric', month: 'short' }), xl: s.toLocaleString(undefined, hourly ? { hour: '2-digit', minute: '2-digit' } : { day: '2-digit', month: 'short' }) }; });
   for (const a of A) { const i = N - 1 - Math.floor((now - Date.parse(a.at)) / step); if (i >= 0 && i < N) { const k = C.cat(a.scenario); cols[i].v[k] = (cols[i].v[k] || 0) + 1; } }
   el.innerHTML = `<div class="site-top"><button class="xs" data-site-back>← ${t('Retour aux sites')}</button><h2 class="site-title">${esc(name)}</h2><button class="xs on ml-auto" data-xf="alr|target=${esc(C.qv(name))}">${t('Voir les alertes')}</button></div>
