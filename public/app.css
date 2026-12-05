@@ -1004,7 +1004,7 @@ body.ro .ro-only{display:block}
 
 /* v3.6.1 : mise en page Paramètres et Métriques */
 .st-top{grid-template-columns:repeat(auto-fit,minmax(260px,1fr));align-items:start}
-#connCard .conn-grid{grid-template-columns:repeat(auto-fit,minmax(320px,1fr))}
+#connCard .conn-grid{grid-template-columns:repeat(auto-fit,minmax(240px,1fr))}
 .cn-row{grid-template-columns:minmax(120px,220px) minmax(0,1fr) auto}
 .mt-two{display:flex;flex-direction:column;gap:var(--gap,16px);width:100%;grid-column:1/-1}
 .mt-two>.c{width:100%}

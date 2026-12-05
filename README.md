@@ -126,7 +126,7 @@ These pages run `cscli` inside the CrowdSec container, so they need the Docker s
 
 ### Operations
 
-- **Connection settings:** LAPI URL, machine ID and password, LAPI bouncer key and Prometheus metrics URLs can be edited in *Settings*. Values saved there override the environment variables and apply without a restart. The LAPI login is tested before saving, and *Test* checks the LAPI and every metrics URL. Secrets are never sent back to the browser.
+- **Connection settings:** LAPI URL, machine ID and password, LAPI bouncer key, CrowdSec container name, DDNS interval, history retention and Prometheus metrics URLs can be edited in *Settings*. Values saved there override the environment variables and apply without a restart. The LAPI login is tested before saving, and *Test* checks the LAPI, the CrowdSec container and every metrics URL. Lowering the retention asks for confirmation (older history is deleted). Secrets are never sent back to the browser.
 - **Health panel:** LAPI connectivity and response time, Docker / `cscli` access, last statistics collection, DDNS status and blocklist import status.
 - **Read-only mode:** for the whole instance (`READ_ONLY=true`), or for a dedicated viewer account.
 - **Audit log** of every change, in JSON Lines format.
@@ -227,7 +227,7 @@ Images carry an SBOM and build provenance attestations. Dependabot keeps the Git
 
 ## Configuration
 
-All settings are environment variables. Only the LAPI credentials are mandatory. The five connection values marked ⚙ can also be set in **Settings**; a value saved there takes priority over the environment variable (*Revert to environment variables* clears it).
+All settings are environment variables. Only the LAPI credentials are mandatory. The values marked ⚙ can also be set in **Settings → CrowdSec connection**; a value saved there takes priority over the environment variable (*Revert to environment variables* clears it).
 
 | Variable | Default | Description |
 |---|---|---|
@@ -240,16 +240,16 @@ All settings are environment variables. Only the LAPI credentials are mandatory.
 | `AUTH_USER` / `AUTH_PASS` | (none) | Admin account for the login page (and HTTP Basic for scripts). If `AUTH_USER` is empty, the UI is unauthenticated. |
 | `READONLY_USER` / `READONLY_PASS` | (none) | Optional read-only account. |
 | `READ_ONLY` | `false` | `true` disables every write action for everyone. |
-| `CROWDSEC_CONTAINER` | `crowdsec` | Name of the CrowdSec (LAPI) container used for `cscli`. |
+| `CROWDSEC_CONTAINER` ⚙ | `crowdsec` | Name of the CrowdSec (LAPI) container used for `cscli`. |
 | `DOCKER_SOCKET` | `/var/run/docker.sock` | Path of the Docker socket inside the container. |
 | `DATA_DIR` | `/data` | Where state files are stored. |
 | `AUDIT_FILE` | (none) | Path of the audit log, e.g. `/data/audit.log`. |
-| `STATS_DAYS` | `365` | Days of daily statistics to keep (long-term history, site history, weekly reports). |
+| `STATS_DAYS` ⚙ | `365` | Days of daily statistics to keep (long-term history, site history, weekly reports). |
 | `CTI_API_KEY` | (none) | CrowdSec CTI API key (can also be set in *Settings*). |
 | `CTI_MONTHLY_LIMIT` | `120` | Maximum CTI lookups per month (Community key quota). |
 | `CTI_CACHE_DAYS` | `7` | How long a CTI result is reused without a new lookup. |
 | `TZ` | (UTC) | Time zone of the server, used for the weekly report schedule. |
-| `DDNS_INTERVAL` | `300` | Seconds between DNS re-resolutions (minimum 30). |
+| `DDNS_INTERVAL` ⚙ | `300` | Seconds between DNS re-resolutions (minimum 30). |
 | `MAP_SERVER_LAT` / `MAP_SERVER_LON` | auto | Force the server position on the map. |
 | `MAP_SERVER_NAME` | auto | Server name shown in the map tooltip. |
 | `TRUST_PROXY` | `false` | Set to `true` behind a reverse proxy: the client IP (rate limiting, audit, self-ban protection) is read from the last `X-Forwarded-For` hop. |
@@ -543,7 +543,7 @@ The container runs with `cap_drop: ALL`, so it can only write to a `./data` fold
 
 | Version | Highlights |
 |---|---|
-| 3.6 | *All* period, total banned IPs KPI, connection settings in the UI, softer light theme, new Metrics page, allowlist deletion |
+| 3.6 | *All* period, total banned IPs KPI, connection settings in the UI (LAPI, machine, bouncer key, container, DDNS interval, retention, metrics URLs), softer light theme, new Metrics page, allowlist deletion |
 | 3.5 | Long-term history (12 months), Sites page, CrowdSec CTI reputation, bouncer effectiveness, weekly reports |
 | 3.4 | More blocklist feeds, light-to-dark red map scale, per-server metrics, live map with real-time trail, `cscli` fallback for LAPI 403 |
 | 3.3 | Instant period switching (30-day cache, incremental refresh), *Banned* state in rankings, new map timeline |

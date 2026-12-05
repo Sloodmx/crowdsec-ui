@@ -182,4 +182,14 @@ async function check() {
   return health;
 }
 
-module.exports = { cscli, cscliJson, reload, readFile, demux, socketExists, needSocket, check, health };
+/** Vérifie qu'un conteneur existe et tourne (test du nom choisi dans Paramètres). */
+async function probe(name) {
+  if (!socketExists()) return { ok: false, code: 'socket', error: 'Socket Docker introuvable' };
+  try {
+    const r = await dk('GET', `/containers/${encodeURIComponent(name)}/json`, null, 5000);
+    if (r.code === 404) return { ok: false, code: 'missing', error: 'introuvable' };
+    if (r.code !== 200) return { ok: false, error: 'HTTP ' + r.code };
+    const j = JSON.parse(r.body); return j.State?.Running ? { ok: true, image: j.Config?.Image || '' } : { ok: false, code: 'stopped', error: 'arrêté' };
+  } catch (e) { return { ok: false, error: redact(e.message).slice(0, 120) }; }
+}
+module.exports = { cscli, cscliJson, reload, readFile, demux, socketExists, needSocket, check, probe, health };
