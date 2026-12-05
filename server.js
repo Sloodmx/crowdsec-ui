@@ -22,6 +22,7 @@ const settings = require('./src/settings');
 const engine = require('./src/engine');
 const sessions = require('./src/sessions');
 const cti = require('./src/cti');
+const conn = require('./src/conn');
 const report = require('./src/report');
 
 /* ---------- Fichiers statiques (liste blanche, chargés au démarrage) ---------- */
@@ -37,7 +38,7 @@ try {
 } catch (e) { console.error('public/ introuvable :', e.message); }
 /* Version + anti-cache : index.html référence app.js?v=<empreinte>, donc tout nouveau déploiement
    force le navigateur à recharger les scripts et la feuille de style. */
-const VERSION = '3.5.0';
+const VERSION = '3.6.0';
 /* Pour index.html et login.html : références vers les ressources avec empreinte (?v=…) + version. */
 for (const page of ['/index.html', '/login.html']) {
   const idx = STATIC.get(page);
@@ -184,7 +185,7 @@ async function health(ro) {
 const routes = [
   ['GET', '/api/health', c => health(c.ro)],
   ['GET', '/api/me', c => ({ user: c.who.user, role: c.who.role, via: c.who.via, auth: !!C.AUTH_USER })],
-  ['GET', '/api/data', c => lapi.getData(Math.min(Math.max(+c.q.get('hours') || 48, 1), 720), c.q.get('ext') === '1')],
+  ['GET', '/api/data', c => { const h = c.q.get('hours'); return lapi.getData(h === '0' ? 0 : Math.min(Math.max(+h || 48, 1), 720), c.q.get('ext') === '1'); }],
   ['GET', '/api/config', async c => ({ map: { server: await geo.serverLocation(c.q.has('refresh')) } })],
   ['POST', '/api/ban', async c => { const r = await lapi.ban(await c.body(), c.ip); c.audit(r); return { ok: 1, ...r }; }, true],
   ['DELETE', '/api/unban', async c => { const ip = String(c.q.get('ip') || '').trim(); await lapi.unbanValue(ip); c.audit({ ip }); return { ok: 1 }; }, true],
@@ -201,6 +202,8 @@ const routes = [
   ['DELETE', /^\/api\/alert\/(\d+)$/, async c => { await lapi.deleteAlert(c.m[1]); c.audit({ id: c.m[1] }); return { ok: 1 }; }, true],
   ['GET', '/api/history', () => stats.get()],
   // v3.5 : réputation CTI, rapports hebdomadaires
+  ['GET', '/api/connection', () => conn.view()],
+  ['POST', '/api/connection', async c => { const b = await c.body(); const r = b.op === 'test' ? await conn.test(b) : await conn.save(b); c.audit({ op: b.op || 'save', fields: Object.keys(b).filter(k => !['op', 'force'].includes(k)) }); return r; }, true],
   ['GET', '/api/cti/status', () => cti.status()],
   ['GET', '/api/cti', c => cti.cachedOf(String(c.q.get('ip') || '').trim()) || { ip: c.q.get('ip'), cached: false, data: null }],
   ['GET', '/api/cti/cached', c => cti.cachedMany(String(c.q.get('ips') || '').split(',').map(s => s.trim()).filter(Boolean))],

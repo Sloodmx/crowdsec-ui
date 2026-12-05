@@ -33,7 +33,7 @@ A lightweight, self-hosted web dashboard for [CrowdSec](https://www.crowdsec.net
 - **Shareable links:** the current filters are kept in the URL (e.g. `#alr?q=country%3DUS&g=1`), so a copied link opens the same view, even after signing in.
 
 ### Monitoring
-- **Dashboard:** KPIs (alerts, unique IPs, countries, scenarios, active bans, coverage, events), a Console-style activity chart (tabs for alerts, prevented attacks, unique IPs and events with their totals; bars stacked by attack category, hourly or daily, with a legend showing each category's total and share), and top rankings (scenarios, targets, categories, countries, banned countries, AS / hosting providers, IPs, ban type and origin, hour of day).
+- **Dashboard:** KPIs (alerts, unique IPs, countries, scenarios, banned IPs across all origins with the local / blocklist / CAPI split, coverage, events), a Console-style activity chart (tabs for alerts, prevented attacks, unique IPs and events with their totals; bars stacked by attack category, hourly or daily, with a legend showing each category's total and share), and top rankings (scenarios, targets, categories, countries, banned countries, AS / hosting providers, IPs, ban type and origin). Periods: 1 h, 24 h, 48 h, 7 d, 30 d or *All* (everything the LAPI still keeps).
 - **Click to filter:** click a country, scenario, IP, AS or category on the dashboard to open the matching Alerts or Decisions view, already filtered.
 - **Attack map** (vector, no tiles, no API key), laid out like the CrowdSec Console attack map:
   - *Replay* mode draws an arc from each alert's source to your server at the moment it happened; *Volume* mode shows bubbles sized by the number of alerts per country. Countries are shaded red by attack volume;
@@ -49,7 +49,7 @@ A lightweight, self-hosted web dashboard for [CrowdSec](https://www.crowdsec.net
 - **Statistics (long-term history):** daily aggregates kept 12 months by default (`STATS_DAYS`), so history goes beyond the LAPI retention. Periods of 7 days to 12 months, comparison with the previous period plus fixed *last 7 days*, *last 30 days* and *this month* comparisons, activity per day or per week stacked by category, activity by hour of day, a monthly summary, top IPs, repeat offenders, new IPs, top targets and paths, and machines that went silent.
 - **Sites:** one page per targeted domain (from the alert context `target_fqdn`, otherwise the service). Each site card shows alerts, unique IPs, countries, the share of banned IPs and a sparkline; the site page adds the activity chart, targeted paths, user-agents, HTTP statuses, scenarios, countries, IPs, AS and a 12-month weekly history.
 - **Weekly report:** a summary of the past week (alerts, unique IPs, coverage, alerts per day, top countries, sites, scenarios, paths, AS and IPs, new recurring IPs, new countries) compared with the previous week. Generated automatically on the chosen day and hour (server time, `TZ`), kept for 26 weeks, printable to PDF, and sent to the notification channels you pick (ntfy, Gotify, webhook, or Apprise for email), in French or English.
-- **Metrics:** Prometheus metrics aggregated from several CrowdSec instances (parsers, buckets, LAPI latency, bouncers, machines).
+- **Metrics:** Prometheus metrics aggregated from several CrowdSec instances. Summary cards (bouncer API calls, alerts posted by machines, AppSec requests and blocks, whitelist hits, log lines read and unparsed, parse success rate and average parsing time), a card per remediation component (decision API mode live / stream / mixed, empty vs non-empty responses, routes) and per log processor (alert posts, heartbeats, other calls), log lines read / parsed / unparsed per server and file with a parse-rate bar, plus scenarios, LAPI latency and parsing time tables.
 
 ### Security Engine
 These pages need the Docker socket: they run `cscli` inside the CrowdSec container.
@@ -78,6 +78,7 @@ These pages need the Docker socket: they run `cscli` inside the CrowdSec contain
   - Delivery history can be searched and cleared.
 
 ### Operations
+- **Connection settings:** LAPI URL, machine ID and password, LAPI bouncer key and Prometheus metrics URLs can be edited in *Settings*. Values saved there override the environment variables, apply without a restart, and the LAPI login is tested before saving; *Test* checks the LAPI and every metrics URL. Secrets are never sent back to the browser.
 - **Health panel:** LAPI connectivity and response time, Docker / `cscli` access, last statistics collection, DDNS status and blocklist import status.
 - **Read-only mode:** for the whole instance, or for a dedicated viewer account.
 - **Audit log** of every change, in JSON Lines format.

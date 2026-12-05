@@ -44,6 +44,7 @@ const ICO = {
   ext: _svg('<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>'),
   cols: _svg('<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/><path d="M15 3v18"/>'),
   expand: _svg('<path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="M21 3l-7 7"/><path d="M3 21l7-7"/>'),
+  check: _svg('<circle cx="12" cy="12" r="9"/><path d="m8.5 12 2.5 2.5 4.5-5"/>'),
   trash: _svg('<path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/>'),
   link: _svg('<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>'),
   edit: _svg('<path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/>'),
@@ -297,7 +298,7 @@ const kfmt = v => (v >= 1e6 ? (v / 1e6).toFixed(v >= 1e7 ? 0 : 1) + 'M' : v >= 1
 const kfmtAxis = v => (v >= 1e3 ? (v / 1e3).toFixed(2) + 'k' : fmt(v));
 function renderActivity() {
   const el = $('#ts'); if (!el) return;
-  const A = D.alerts, h = +$('#rg').value, now = Date.now();
+  const A = D.alerts, h = rangeH(), now = Date.now();
   const gran = ACT.gran === 'auto' ? (h <= 48 ? 'h' : 'd') : ACT.gran === 'h' && h > 168 ? 'd' : ACT.gran;
   // Seaux alignés : heure pleine ou minuit local.
   const t1 = new Date(now); if (gran === 'h') t1.setMinutes(0, 0, 0); else t1.setHours(0, 0, 0, 0);
@@ -380,6 +381,12 @@ const LOADERS = {};                     // tab -> { ttl, at, fetch, render }
 
 function renderActive() {
   if (DATA_VIEWS.includes(tab) && dirty.has(tab)) { dirty.delete(tab); RENDER[tab](); }
+}
+/** Période en heures ; « Tout » (0) = depuis la plus ancienne alerte chargée. */
+function rangeH() {
+  const v = +$('#rg').value; if (v) return v;
+  let min = Date.now(); for (const a of D.alerts || []) { const x = Date.parse(a.at); if (x < min) min = x; }
+  return Math.max(1, Math.ceil((Date.now() - min) / 36e5));
 }
 const snapKey = () => 'D:' + $('#rg').value + ($('#ext').checked ? 'e' : '');
 /** Affiche immédiatement la dernière vue connue (localStorage) en attendant la réponse du serveur. */
@@ -589,9 +596,9 @@ function list(title, r, { ban = false, fmt: f = k => esc(k), xf = null } = {}) {
 RENDER.dash = function renderDash() {
   const A = D.alerts, h = +$('#rg').value;
   const kpis = [['Alertes', A.length, 'shield', 'red', 'alr'], ['IPs uniques', new Set(A.map(a => a.ip)).size, 'globe', 'green'], ['Pays', new Set(A.map(a => a.cn).filter(Boolean)).size, 'map', 'blue', 'map'],
-    ['Scénarios', new Set(A.map(a => a.scenario)).size, 'layers', 'purple'], ['Bans actifs', D.decisions.length, 'gavel', 'red', 'dec'],
+    ['Scénarios', new Set(A.map(a => a.scenario)).size, 'layers', 'purple'], ['IPs bannies', D.bans?.total ?? D.decisions.length, 'gavel', 'red', 'dec', D.bans ? `${fmt(D.bans.local)} ${t('locales')} · ${fmt(D.bans.ext)} ${t('blocklists')} · ${fmt(D.bans.capi)} CAPI` : ''],
     ['Couverture', A.length ? Math.round(A.filter(a => a.dec > 0).length / A.length * 100) + ' %' : '0 %', 'shield', 'green'], ['Événements', A.reduce((s, a) => s + (a.n || 0), 0), 'activity', 'amber']];
-  $('#kpi').innerHTML = kpis.map(([l, v, ic, cl, to]) => `<div class="c kpi${to ? ' link' : ''}"${to ? ` data-t="${to}" role="button" tabindex="0"` : ''}><div class="kpi-icon ${cl}">${ICO[ic]}</div><div><div class="kpi-label">${t(l)}</div><div class="kpi-value">${typeof v === 'number' ? fmt(v) : v}</div></div></div>`).join('');
+  $('#kpi').innerHTML = kpis.map(([l, v, ic, cl, to, sub]) => `<div class="c kpi${to ? ' link' : ''}"${to ? ` data-t="${to}" role="button" tabindex="0"` : ''}${sub ? ` title="${esc(sub)}"` : ''}><div class="kpi-icon ${cl}">${ICO[ic]}</div><div><div class="kpi-label">${t(l)}</div><div class="kpi-value">${typeof v === 'number' ? fmt(v) : v}</div>${sub ? `<div class="kpi-sub">${esc(sub)}</div>` : ''}</div></div>`).join('');
   renderActivity();
   const ipCn = new Map(A.map(a => [a.ip, a.cn]));
   const D_ = D.decisions;
@@ -603,8 +610,7 @@ RENDER.dash = function renderDash() {
     list('Top AS / hébergeurs', topN(A, a => a.as), { xf: k => 'alr|as=' + qv(k) }) +
     list('Top pays bannis', topN(D_, d => d.cn), { fmt: cc, xf: k => 'dec|country=' + qv(k) }) +
     list('Top IPs', topN(A, a => a.ip, 10), { ban: true, fmt: k => `${flagImg(ipCn.get(k))} <span class="ip">${esc(k)}</span>`, xf: k => 'alr|ip=' + qv(k) }) +
-    list('Bans actifs par type/origine', topN(D_, d => d.type + ' · ' + d.origin), { xf: k => { const [ty, or] = k.split(' · '); return `dec|type=${qv(ty)} AND origin=${qv(or)}`; } }) +
-    list('Alertes par heure du jour (UTC)', topN(A, a => String(new Date(a.at).getUTCHours()).padStart(2, '0') + 'h', 24).sort());
+    list('Bans actifs par type/origine', topN(D_, d => d.type + ' · ' + d.origin), { xf: k => { const [ty, or] = k.split(' · '); return `dec|type=${qv(ty)} AND origin=${qv(or)}`; } });
 };
 document.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('.kpi.link')) { e.preventDefault(); go(e.target.dataset.t); } });
 
@@ -1742,7 +1748,8 @@ function renderMT() {
      top 20 global où le serveur le plus bavard masquait les autres). 10 lignes par serveur, « Tout afficher » pour le reste. */
   const tb = (title, hd, r) => {
     const empty = `<tr class="empty-row"><td colspan="${hd.length}">${t('Aucune donnée')}</td></tr>`;
-    const head = `<tr>${hd.map(h => `<th>${t(h)}</th>`).join('')}</tr>`;
+    const numCol = i => r.length > 0 && r.every(x => typeof x[i] === 'number');      // colonne de chiffres -> en-tête aligné à droite comme les valeurs
+    const head = `<tr>${hd.map((h, i) => `<th${numCol(i) ? ' class="n"' : ''}>${t(h)}</th>`).join('')}</tr>`;
     if (sel || hd[0] !== 'Source') {
       const key = title + '|' + (sel || '*'), all = MTX.has(key), more = r.length - 20;
       return `<div class="c"><h3>${t(title)}</h3><div class="tw"><table>${head}${(all ? r : r.slice(0, 20)).map(x => `<tr>${x.map(cell).join('')}</tr>`).join('') || empty}</table></div>${more > 0 ? `<button class="xs mt-more" data-mtx="${esc(key)}">${all ? t('Réduire') : t('Tout afficher') + ` (+${fmt(more)})`}</button>` : ''}</div>`;
@@ -1757,22 +1764,63 @@ function renderMT() {
     }).join('');
     return `<div class="c"><h3>${t(title)}${groups.length > 1 ? ` <span class="tx-muted mt-nsrc">· ${fmt(groups.length)} ${t('serveurs')}</span>` : ''}</h3><div class="tw"><table>${head}${body || empty}</table></div></div>`;
   };
-  const ok = sum('cs_parser_hits_ok_total'), ko = sum('cs_parser_hits_ko_total');
-  const kp = [['Décisions actives', sum('cs_active_decisions')], ['Alertes', sum('cs_alerts')], ['Appels API LAPI', sum('cs_lapi_route_requests_total')], ['Hits whitelist', sum('cs_node_wl_hits_total')], ['Événements lus', sum('cs_parser_hits_total')], ['Parsés avec succès', (ok + ko ? ok / (ok + ko) * 100 : 0).toFixed(1) + ' %']];
-  const ver = MT.sources.map(s => s.error ? `<span class="badge err">${esc(s.name)}</span> <span class="tx-danger">${esc(s.error)}</span>` : `<span class="badge ok">${esc(s.name)}</span> <span class="tx-muted">${esc((s.samples.find(x => x.n === 'cs_info') || { l: {} }).l.version || 'OK')}</span>`).join(' &nbsp; ');
+  const ok = sum('cs_parser_hits_ok_total'), ko = sum('cs_parser_hits_ko_total'), read = sum('cs_parser_hits_total');
+  const ptS = sum('cs_parsing_time_seconds_sum'), ptC = sum('cs_parsing_time_seconds_count');
+  const mreq = by('cs_lapi_machine_requests_total', ['machine', 'method', 'route']), breq = by('cs_lapi_bouncer_requests_total', ['bouncer', 'method', 'route']);
+  const posts = mreq.filter(r => r[1] === 'POST' && /\/v1\/alerts$/.test(r[2])).reduce((a, r) => a + r[3], 0), hbs = mreq.filter(r => /heartbeat/.test(r[2])).reduce((a, r) => a + r[3], 0);
+  const kp = [
+    ['Appels API des bouncers', sum('cs_lapi_bouncer_requests_total'), t('groupés par bouncer'), 'shield', 'blue'],
+    ['Alertes envoyées par les machines', posts, `${fmt(mreq.reduce((a, r) => a + r[3], 0))} ${t('appels API')} · ${fmt(hbs)} heartbeats`, 'server', 'purple'],
+    ['Requêtes AppSec', sum('cs_appsec_reqs_total'), `${fmt(sum('cs_appsec_block_total'))} ${t('bloquées')}`, 'gavel', 'red'],
+    ['Hits whitelist', sum('cs_node_wl_hits_total'), `${fmt(sum('cs_node_wl_hits_ok_total'))} ${t('mis en liste blanche')}`, 'check', 'green'],
+    ['Lignes de logs lues', read, `${fmt(ko)} ${t('non parsées')}`, 'activity', 'amber'],
+    ['Parsées avec succès', (ok + ko ? ok / (ok + ko) * 100 : 0).toFixed(1) + ' %', ptC ? `${t('moyenne')} ${(ptS / ptC * 1000).toFixed(2)} ms` : '', 'check', 'green'],
+    ['Décisions actives', sum('cs_active_decisions'), '', 'gavel', 'red'],
+    ['Alertes', sum('cs_alerts'), '', 'alerts', 'amber'],
+  ];
+  const ver = MT.sources.map(s => s.error ? `<span class="badge err">${esc(s.name)}</span> <span class="tx-danger">${esc(s.error)}</span>` : `<span class="badge ok">${esc(s.name)}</span> <span class="tx-muted mono">${esc((s.samples.find(x => x.n === 'cs_info') || { l: {} }).l.version || 'OK')}</span>`).join(' &nbsp; ');
+  const starts = MT.sources.filter(s => !s.error && (!sel || s.name === sel)).map(s => s.samples.find(x => x.n === 'process_start_time_seconds')?.v).filter(Boolean);
+  const started = starts.length ? new Date(Math.min(...starts) * 1000) : null;
   const srt = a => a.sort((x, y) => y[y.length - 1] - x[x.length - 1]);
+  // Composants de remédiation : appels par bouncer, mode (live / stream), réponses vides ou non.
+  const bko = ix('cs_lapi_decisions_ko_total', ['bouncer']), bok = ix('cs_lapi_decisions_ok_total', ['bouncer']);
+  const BN = new Map(); for (const [b, m, rt, v] of breq) { const x = BN.get(b) || { n: 0, routes: [] }; x.n += v; x.routes.push([m, rt, v]); BN.set(b, x); }
+  const bCards = [...BN.entries()].sort((a, b) => b[1].n - a[1].n).map(([b, x]) => {
+    const live = x.routes.some(r => /\/v1\/decisions$/.test(r[1])), stream = x.routes.some(r => /\/v1\/decisions\/stream/.test(r[1]));
+    const mode = live && stream ? ['Mode mixte', 'warn'] : stream ? ['Mode stream', 'ok'] : live ? ['Mode live', 'ok'] : ['', ''];
+    const e = bko[b] || 0, ne = bok[b] || 0, tot = e + ne;
+    return `<div class="mt-card"><div class="mt-ch"><b>${esc(b)}</b>${mode[0] ? `<span class="badge ${mode[1]}">${t(mode[0])}</span>` : ''}<span class="mt-big">${fmt(x.n)}<small>${t('requêtes')}</small></span></div>
+      ${tot ? `<div class="mt-bar"><i class="ok" style="width:${(e / tot * 100).toFixed(1)}%"></i><i class="warn" style="width:${(ne / tot * 100).toFixed(1)}%"></i></div><div class="mt-split"><div><b class="tx-ok">${fmt(e)}</b><small>${t('réponses vides')}</small></div><div><b class="tx-warn">${fmt(ne)}</b><small>${t('avec décisions')}</small></div></div>` : ''}
+      <div class="mt-routes">${x.routes.sort((a, b) => b[2] - a[2]).map(([m, rt, v]) => `<div><code>${esc(m)}</code> <span class="mono">${esc(rt)}</span><b>${fmt(v)}</b></div>`).join('')}</div></div>`;
+  }).join('') || `<div class="empty">${t('Aucune donnée')}</div>`;
+  // Machines (log processors) : alertes envoyées, heartbeats, autres appels.
+  const MN = new Map(); for (const [mc, m, rt, v] of mreq) { const x = MN.get(mc) || { posts: 0, hb: 0, other: 0, routes: [] }; if (m === 'POST' && /\/v1\/alerts$/.test(rt)) x.posts += v; else if (/heartbeat/.test(rt)) x.hb += v; else x.other += v; x.routes.push([m, rt, v]); MN.set(mc, x); }
+  const mCards = [...MN.entries()].sort((a, b) => b[1].posts - a[1].posts || b[1].hb - a[1].hb).map(([mc, x]) => `<div class="mt-card"><div class="mt-ch"><b>${esc(mc)}</b><span class="mt-big">${fmt(x.posts)}<small>${t('alertes envoyées')}</small></span></div>
+      <div class="mt-split three"><div><b class="tx-accent">${fmt(x.posts)}</b><small>${t('alertes')}</small></div><div><b class="tx-accent">${fmt(x.hb)}</b><small>heartbeats</small></div><div><b>${fmt(x.other)}</b><small>${t('autres appels')}</small></div></div>
+      <div class="mt-routes">${x.routes.sort((a, b) => b[2] - a[2]).map(([m, rt, v]) => `<div><code>${esc(m)}</code> <span class="mono">${esc(rt)}</span><b>${fmt(v)}</b></div>`).join('')}</div></div>`).join('') || `<div class="empty">${t('Aucune donnée')}</div>`;
+  // Lignes de logs : lues, parsées, non parsées, par serveur puis par fichier.
   const ok_ = ix('cs_parser_hits_ok_total', ['src', 'source', 'type']), ko_ = ix('cs_parser_hits_ko_total', ['src', 'source', 'type']);
-  const pi = by('cs_parser_hits_total', ['src', 'source', 'type']).map(a => { const k = a.slice(0, 3).join('|'); return [a[0], a[1], ok_[k] || 0, ko_[k] || 0, a[3]]; });
+  const pi = by('cs_parser_hits_total', ['src', 'source', 'type']).map(a => { const k = a.slice(0, 3).join('|'); return { src: a[0], file: a[1], ok: ok_[k] || 0, ko: ko_[k] || 0, read: a[3] }; });
+  const PS = new Map(); for (const r of pi) { const g = PS.get(r.src) || []; g.push(r); PS.set(r.src, g); }
+  const pbar = (o, k) => { const tt = o + k || 1; return `<div class="mt-bar sm" title="${fmt(o)} / ${fmt(o + k)}"><i class="ok" style="width:${(o / tt * 100).toFixed(1)}%"></i><i class="mu" style="width:${(k / tt * 100).toFixed(1)}%"></i></div>`; };
+  const logs = [...PS.entries()].sort((a, b) => b[1].reduce((s, r) => s + r.read, 0) - a[1].reduce((s, r) => s + r.read, 0)).map(([src, g]) => {
+    const R = g.reduce((s, r) => s + r.read, 0), O = g.reduce((s, r) => s + r.ok, 0), K = g.reduce((s, r) => s + r.ko, 0), key = 'logs|' + src, all = MTX.has(key), more = g.length - 8;
+    return `<div class="mt-lg"><div class="mt-lgh"><span class="badge ok">${esc(src)}</span><span class="tx-muted">${fmt(g.length)} ${t('fichiers')}</span><span class="ml-auto mt-lgt"><b>${fmt(R)}</b> ${t('lues')} · <b class="tx-ok">${fmt(O)}</b> ${t('parsées')} · <b>${fmt(K)}</b> ${t('non parsées')}</span></div>${pbar(O, K)}
+      <div class="tw"><table class="mt-lt"><tr><th>${t('Fichier')}</th><th class="n">${t('Lues')}</th><th class="n">${t('Parsées')}</th><th class="n">${t('Non parsées')}</th><th class="mt-pc">${t('% parsé')}</th></tr>${g.sort((a, b) => b.read - a.read).slice(0, all ? g.length : 8).map(r => `<tr><td><span class="mono trunc mt-file" title="${esc(r.file)}">${esc(r.file)}</span> <small class="tx-muted">${esc(r.type || '')}</small></td><td class="n">${fmt(r.read)}</td><td class="n tx-ok">${fmt(r.ok)}</td><td class="n">${fmt(r.ko)}</td><td class="mt-pc"><div class="mt-pcw">${pbar(r.ok, r.ko)}<span>${r.ok + r.ko ? (r.ok / (r.ok + r.ko) * 100).toFixed(1) : '0.0'} %</span></div></td></tr>`).join('')}</table></div>${more > 0 ? `<button class="xs mt-more" data-mtx="${esc(key)}">${all ? t('Réduire') : t('Tout afficher') + ` (+${fmt(more)})`}</button>` : ''}</div>`;
+  }).join('') || `<div class="empty">${t('Aucune donnée')}</div>`;
   const cur = ix('cs_buckets', ['src', 'name']), ov = ix('cs_bucket_overflowed_total', ['src', 'name']), po = ix('cs_bucket_poured_total', ['src', 'name']), ex = ix('cs_bucket_underflowed_total', ['src', 'name']);
   const sc = by('cs_bucket_instantiation_total', ['src', 'name']).map(a => { const k = a[0] + '|' + a[1]; return [a[0], a[1], cur[k] || 0, a[2], ov[k] || 0, po[k] || 0, ex[k] || 0]; }).sort((x, y) => y[3] - x[3]);
   const lat = n => ix(n, ['src', 'method', 'endpoint']), lsum = lat('cs_lapi_request_duration_seconds_sum'), lc = lat('cs_lapi_request_duration_seconds_count');
   const la = Object.keys(lc).map(k => { const p = k.split('|'); return [p[0], p[1], p[2], lc[k], (lsum[k] || 0) / lc[k] * 1000]; }).sort((x, y) => y[3] - x[3]);
   const tsum = ix('cs_parsing_time_seconds_sum', ['src', 'source', 'type']), tc = ix('cs_parsing_time_seconds_count', ['src', 'source', 'type']);
   const pt = Object.keys(tc).map(k => { const p = k.split('|'); return [p[0], p[1], tc[k], (tsum[k] || 0) / tc[k] * 1e6]; }).sort((x, y) => y[2] - x[2]);
-  $('#mtc').innerHTML = `<div class="c" style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:13px">${ver}</div><div class="grid k">${kp.map(([l, v]) => `<div class="c stat"><div class="kpi-label">${t(l)}</div><div class="kpi-value">${typeof v === 'number' ? fmt(v) : v}</div></div>`).join('')}</div>`
-    + tb('Machines (API LAPI)', ['Source', 'Machine', 'Méthode', 'Route', 'Appels'], srt(by('cs_lapi_machine_requests_total', ['src', 'machine', 'method', 'route'])))
-    + tb('Bouncers (API LAPI)', ['Source', 'Bouncer', 'Méthode', 'Route', 'Appels'], srt(by('cs_lapi_bouncer_requests_total', ['src', 'bouncer', 'method', 'route'])))
-    + tb('Sources de logs / parsers', ['Source', 'Fichier', 'OK', 'KO', 'Lus'], pi.sort((x, y) => y[4] - x[4]))
+  $('#mtc').innerHTML = `<div class="c mt-info"><span class="kpi-icon blue">${ICO.metrics}</span><div class="mt-it"><p>${t('Les compteurs Prometheus sont cumulés depuis le démarrage de CrowdSec ; les jauges montrent l\'état actuel.')}</p><div class="mt-vers">${ver}</div></div>${started ? `<div class="mt-pill"><small>${t('Démarré')}</small><b class="mono">${esc(started.toLocaleString(DTL(), { dateStyle: 'short', timeStyle: 'short' }))}</b></div>` : ''}</div>
+    <div class="grid mt-kpis">${kp.map(([l, v, sub, ic, cl]) => `<div class="c kpi"><div class="kpi-icon ${cl}">${ICO[ic] || ''}</div><div><div class="kpi-label">${t(l)}</div><div class="kpi-value">${typeof v === 'number' ? fmt(v) : v}</div>${sub ? `<div class="kpi-sub">${sub}</div>` : ''}</div></div>`).join('')}</div>
+    <div class="grid g2 mt-two">
+      <div class="c"><h3>${ICO.shield} ${t('Composants de remédiation')}</h3><p class="help">${t('Appels des bouncers au LAPI, regroupés par nom, avec le mode de l\'API des décisions et les routes appelées.')}</p><div class="mt-cards">${bCards}</div><p class="alert-info mt-note">${t('Ce sont des compteurs de l\'API LAPI. Le trafic réellement bloqué par chaque bouncer est dans Security Engines → Efficacité des bouncers.')}</p></div>
+      <div class="c"><h3>${ICO.server} ${t('Log processors (machines)')}</h3><p class="help">${t('Activité des machines : les alertes envoyées sont le signal principal, les heartbeats sont montrés à part.')}</p><div class="mt-cards">${mCards}</div></div>
+    </div>
+    <div class="c"><h3>${ICO.activity} ${t('Lignes de logs lues et parsées')}</h3><p class="help">${t('Lues : lignes reçues par les parsers. Parsées : reconnues par un parser. Non parsées : aucune règle ne correspond ; c\'est normal pour les lignes sans intérêt (requêtes ordinaires, messages d\'information).')}</p>${logs}</div>`
     + tb('Scénarios', ['Source', 'Scénario', 'Actuel', 'Instanciés', 'Overflow', 'Versés', 'Expirés'], sc)
     + tb('Latence LAPI', ['Source', 'Méthode', 'Endpoint', 'Requêtes', 'Moy. (ms)'], la.map(r => [r[0], r[1], r[2], r[3], +r[4].toFixed(1)]))
     + tb('Temps de parsing', ['Source', 'Fichier', 'Événements', 'Moy. (µs)'], pt.map(r => [r[0], r[1], r[2], +r[3].toFixed(1)]));
@@ -1963,12 +2011,43 @@ $('#cba').onclick = async () => { if (await blo({ op: 'addCustom', name: $('#cbn
    PARAMÈTRES
    ===================================================================== */
 async function loadSettings(force) {
-  paintCtiSettings(force);
+  paintCtiSettings(force); paintConn();
   const el = $('#srvInfo'); el.textContent = t('Chargement…');
   try { const s = serverPos(await loadMapCfg(force)); el.textContent = s ? `${s.name} · ${s.lat.toFixed(3)}, ${s.lon.toFixed(3)}${s.ip ? ' · ' + s.ip : ''}` : t('Position indisponible (accès Internet requis).'); }
   catch { el.textContent = t('Position indisponible'); }
 }
 $('#srvRefresh').onclick = () => loadSettings(true);
+/* ---------- Connexion à CrowdSec (LAPI, machine, clé bouncer, métriques) ---------- */
+let CONN = null;
+const SRC = { ui: 'enregistré ici', env: 'variable d\'environnement', none: 'non défini' };
+function cnRow(m = { name: '', url: '' }) { return `<div class="cn-row"><input class="cn-n" placeholder="${t('Nom')}" value="${esc(m.name)}" aria-label="${t('Nom')}"><input class="cn-u" type="url" placeholder="http://192.168.0.10:6060/metrics" value="${esc(m.url)}" aria-label="URL" spellcheck="false"><button class="xs icon-btn" data-cn-del aria-label="${t('Retirer')}">✕</button></div>`; }
+async function paintConn() {
+  try { CONN = await api('GET', '/api/connection'); } catch { return; }
+  $('#cnUrl').value = CONN.lapiUrl; $('#cnId').value = CONN.machineId;
+  $('#cnPw').value = ''; $('#cnPw').placeholder = CONN.hasPassword ? '********' : ''; $('#cnKey').value = ''; $('#cnKey').placeholder = CONN.hasBouncerKey ? '********' : 'cscli bouncers add blocklist-import';
+  $('#cnMetrics').innerHTML = (CONN.metrics.length ? CONN.metrics : [{ name: '', url: '' }]).map(cnRow).join('');
+  $$('.cn-src').forEach(x => { const s = CONN.sources[x.dataset.src]; x.textContent = t(SRC[s] || s); x.className = 'cn-src ' + s; });
+  $('#cnTest').innerHTML = '';
+}
+const cnBody = () => {
+  const b = { lapiUrl: $('#cnUrl').value.trim(), machineId: $('#cnId').value.trim(), metrics: $$('#cnMetrics .cn-row').map(r => ({ name: r.querySelector('.cn-n').value.trim(), url: r.querySelector('.cn-u').value.trim() })).filter(m => m.url) };
+  if ($('#cnPw').value) b.machinePassword = $('#cnPw').value; if ($('#cnKey').value) b.bouncerKey = $('#cnKey').value.trim();
+  if (b.lapiUrl === CONN?.lapiUrl) delete b.lapiUrl; if (b.machineId === CONN?.machineId) delete b.machineId;
+  return b;
+};
+const testHtml = r => `<div class="cn-res ${r.lapi.ok ? 'ok' : 'bad'}">LAPI : ${r.lapi.ok ? t('connexion réussie') + ` (${r.lapi.ms} ms)` : esc(r.lapi.error)}</div>` + r.metrics.map(m => `<div class="cn-res ${m.ok ? 'ok' : 'bad'}">${esc(m.name)} : ${m.ok ? t('métriques reçues') : esc(m.error)}</div>`).join('');
+$('#cnAddM').onclick = () => $('#cnMetrics').insertAdjacentHTML('beforeend', cnRow());
+document.addEventListener('click', e => { const d = e.target.closest('[data-cn-del]'); if (d) { d.closest('.cn-row').remove(); if (!$('#cnMetrics .cn-row')) $('#cnMetrics').innerHTML = cnRow(); } });
+$('#cnTestBtn').onclick = async () => { const b = $('#cnTestBtn'); b.disabled = true; $('#cnTest').textContent = t('Test en cours…'); try { $('#cnTest').innerHTML = testHtml(await api('POST', '/api/connection', { op: 'test', ...cnBody() })); } catch (e) { $('#cnTest').textContent = e.message; } b.disabled = false; };
+$('#cnSave').onclick = async () => {
+  const b = $('#cnSave'); b.disabled = true;
+  try { await api('POST', '/api/connection', { op: 'save', ...cnBody() }); toast(t('Connexion enregistrée')); await paintConn(); load(); }
+  catch (e) { fail(e); } b.disabled = false;
+};
+$('#cnReset').onclick = async () => {
+  if (!await confirmDlg({ title: t('Revenir aux variables d\'environnement ?'), body: esc(t('Les valeurs enregistrées ici sont effacées ; celles du docker-compose reprennent effet.')), ok: t('Confirmer') })) return;
+  try { await api('POST', '/api/connection', { op: 'save', lapiUrl: null, machineId: null, machinePassword: null, bouncerKey: null, metrics: null, force: true }); toast(t('Action effectuée')); await paintConn(); load(); } catch (e) { fail(e); }
+};
 async function paintCtiSettings(force) {
   const s = await ctiStatus(force), el = $('#ctiInfo'); if (!el) return;
   if (!s) { el.textContent = t('Indisponible'); return; }
@@ -2054,7 +2133,7 @@ window.CSUI = Object.freeze({
   // v3 (ajouts) : groupes de navigation, langage de requête, en-tête de page
   groups: NAV_GROUPS, parseQ, serQ, filt, closePops, updateHeader,
   // v3.5 : graphiques empilés, filtrage croisé vers une vue extension, réputation CTI
-  stackChart, legendRows, kfmt, onCrossFilter: (target, fn) => { XF_HOOKS[target] = fn; }, ctiStatus, repBadge, crossFilter, dtag, qv,
+  stackChart, legendRows, kfmt, rangeH, onCrossFilter: (target, fn) => { XF_HOOKS[target] = fn; }, ctiStatus, repBadge, crossFilter, dtag, qv,
 });
 
 /* =====================================================================

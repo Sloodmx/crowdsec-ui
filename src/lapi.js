@@ -175,8 +175,9 @@ function sortedAlerts() {
   if (!AL.sorted) AL.sorted = [...AL.map.values()].sort((a, b) => (Date.parse(b.at) || 0) - (Date.parse(a.at) || 0));
   return AL.sorted;
 }
+/** La base suit la rétention du LAPI (période « Tout ») ; garde-fou : 400 jours max. */
 function pruneOld() {
-  const cut = Date.now() - H_BASE * 36e5;
+  const cut = Date.now() - 400 * 864e5;
   for (const [k, a] of AL.map) if ((Date.parse(a.at) || 0) < cut) AL.map.delete(k);
 }
 /** Recharge toute la base (30 jours). */
@@ -185,7 +186,7 @@ function alertsFull() {
   AL.p = (async () => {
     const t0 = Date.now();
     try {
-      const raw = await lapiAlerts(`since=${H_BASE}h`);
+      const raw = await lapiAlerts('');                     // tout l'historique du LAPI (période « Tout »)
       AL.map = new Map(toPairs(raw)); AL.sorted = null; AL.t = AL.full = Date.now(); AL.ok = true; AL.err = null; AL.quick.clear();
       health.fetchMs = Date.now() - t0;
     } catch (e) { AL.err = e; if (!AL.map) throw e; }
@@ -210,7 +211,7 @@ async function alertsFor(h) {
   if (!AL.map) {
     const full = alertsFull();
     // Démarrage à froid : une période courte répond sans attendre la base de 30 jours.
-    if (h <= 48 && !AL.err) {
+    if (h > 0 && h <= 48 && !AL.err) {
       const q = AL.quick.get(h);
       if (q && Date.now() - q.t < INC_MS) return q.list;
       try {
@@ -221,8 +222,9 @@ async function alertsFor(h) {
     if (!AL.map) throw AL.err || new Error('LAPI indisponible');
   } else if (Date.now() - AL.full > FULL_MS) alertsFull().catch(() => {});
   else if (Date.now() - AL.t > INC_MS) alertsInc();
-  const cut = Date.now() - h * 36e5, all = sortedAlerts();
-  if (h >= H_BASE) return all;
+  const all = sortedAlerts();
+  if (!h) return all;                                       // 0 = « Tout »
+  const cut = Date.now() - h * 36e5;
   const out = [];
   for (const a of all) { if ((Date.parse(a.at) || 0) < cut) break; out.push(a); }
   return out;
@@ -264,6 +266,17 @@ function decView(ext) {
   }
   return (DC.views[key] = { decisions, hidden, truncated });
 }
+/** Nombre total d'IP / plages bannies, toutes origines (locales, blocklists externes, communauté CAPI). */
+function banTotals() {
+  if (DC.views.tot) return DC.views.tot;
+  const S = { local: new Set(), ext: new Set(), capi: new Set() };
+  for (const x of DC.raw || []) for (const k of x.decisions) {
+    if (k.simulated || String(k.duration).startsWith('-') || !k.value) continue;
+    S[decisionKind(k, x.k)].add(k.value);
+  }
+  const all = new Set([...S.local, ...S.ext, ...S.capi]);
+  return (DC.views.tot = { total: all.size, local: S.local.size, ext: S.ext.size, capi: S.capi.size });
+}
 async function decisionsFor() {
   if (!DC.raw) await decRefresh();
   else if (Date.now() - DC.t > DEC_MS) decRefresh().catch(() => {});
@@ -278,7 +291,7 @@ async function getData(h, ext = false) {
   const alerts = ext ? all : all.filter(a => !a.ext);
   const dv = decisionsOk ? decView(ext) : { decisions: [], hidden: { n: 0, origins: {} }, truncated: false };
   const age = Math.round((Date.now() - Math.min(AL.t || Date.now(), DC.t || Date.now())) / 1000);
-  return { alerts, decisions: dv.decisions, alertsOk, decisionsOk, truncated: dv.truncated, hidden: dv.hidden, ext: !!ext, at: Date.now(), ms: health.fetchMs || DC.ms, ...(age > 30 ? { stale: age } : {}) };
+  return { alerts, decisions: dv.decisions, bans: decisionsOk ? banTotals() : null, alertsOk, decisionsOk, truncated: dv.truncated, hidden: dv.hidden, ext: !!ext, h, at: Date.now(), ms: health.fetchMs || DC.ms, ...(age > 30 ? { stale: age } : {}) };
 }
 
 /* ---------- Invalidation ---------- */
@@ -424,4 +437,7 @@ async function ipInfo(ip) {
   return out;
 }
 
-module.exports = { login, lapi, lapiDelete, alertCtx, lapiAlerts, getData, startWarm, clearCache, isCapi, isExternal, alertKind, EXT_SCEN, nullIp, ban, unbanValue, deleteDecision, deleteAlert, getAlert, ipInfo, health };
+/** Nouvelle connexion (URL / identifiants modifiés dans Paramètres) : oublie le jeton et recharge tout. */
+function resetConnection() { token = null; exp = 0; loginP = null; AL.map = null; AL.sorted = null; AL.t = AL.full = 0; AL.quick.clear(); DC.raw = null; DC.views = {}; DC.t = 0; health.ok = null; }
+
+module.exports = { login, lapi, lapiDelete, alertCtx, resetConnection, lapiAlerts, getData, startWarm, clearCache, isCapi, isExternal, alertKind, EXT_SCEN, nullIp, ban, unbanValue, deleteDecision, deleteAlert, getAlert, ipInfo, health };

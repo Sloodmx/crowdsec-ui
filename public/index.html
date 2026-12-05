@@ -55,7 +55,7 @@
     <form class="gsearch" id="gsForm" role="search"><span data-ico="search" aria-hidden="true"></span><input id="gs" type="search" placeholder="Rechercher une IP, un scénario, un pays…" aria-label="Rechercher une IP, un scénario, un pays…" spellcheck="false" autocomplete="off"><kbd>/</kbd></form>
     <div class="topbar-actions">
       <label class="check ext-toggle" title="Inclure les external blocklists (blocklist-import, lists)"><input type="checkbox" id="ext"><span class="ext-l">Inclure les external blocklists</span><span class="ext-s">Blocklists externes</span><span id="extCount" class="badge sim" hidden></span></label>
-      <select id="rg" title="Période" aria-label="Période"><option value="1">1 h</option><option value="24">24 h</option><option value="48" selected>48 h</option><option value="168">7 j</option><option value="720">30 j</option></select>
+      <select id="rg" title="Période" aria-label="Période"><option value="1">1 h</option><option value="24">24 h</option><option value="48" selected>48 h</option><option value="168">7 j</option><option value="720">30 j</option><option value="0">Tout</option></select>
       <button id="rf" class="icon-btn" title="Rafraîchir" aria-label="Rafraîchir"><span data-ico="refresh"></span></button>
       <button id="th" class="icon-btn" title="Thème" aria-label="Thème"><span data-ico="theme"></span></button>
       <div class="user-menu hide" id="userBox">
@@ -219,7 +219,7 @@
             <div class="syntax" data-target="aq"><span>Champs :</span><button data-ins="ip:">ip:</button><button data-ins="scenario:">scenario:</button><button data-ins="country:">country:</button><button data-ins="as:">as:</button><button data-ins="target:">target:</button><button data-ins="uri:">uri:</button><button data-ins="ua:">ua:</button><button data-ins="status:">status:</button><button data-ins="machine:">machine:</button><button data-ins="origin:">origin:</button><button data-ins="kind:waf">kind:</button><button data-ins="decision:active">decision:</button><button data-ins="simulated:true">simulated:</button><button data-ins="date>=">date&gt;=</button><span class="ops">AND · OR · = · &lt;&gt; · &gt;= · "…"</span></div>
             <div class="range-row">
               <span class="range-lbl"><span data-ico="clock" aria-hidden="true"></span>Période</span>
-              <div class="seg" role="group" aria-label="Période" id="alrRange"><button type="button" data-rgv="1">1 h</button><button type="button" data-rgv="24">24 h</button><button type="button" data-rgv="48">48 h</button><button type="button" data-rgv="168">7 j</button><button type="button" data-rgv="720">30 j</button></div>
+              <div class="seg" role="group" aria-label="Période" id="alrRange"><button type="button" data-rgv="1">1 h</button><button type="button" data-rgv="24">24 h</button><button type="button" data-rgv="48">48 h</button><button type="button" data-rgv="168">7 j</button><button type="button" data-rgv="720">30 j</button><button type="button" data-rgv="0">Tout</button></div>
               <span id="ac" class="counter ml-auto"></span>
             </div>
           </div>
@@ -370,6 +370,19 @@
         <div class="c">
           <h3><span data-ico="theme"></span> Apparence</h3>
           <div class="field"><label for="thSel">Thème</label><select id="thSel"><option value="dark">Sombre</option><option value="light">Clair</option><option value="system">Système</option></select></div>
+        </div>
+        <div class="c w" id="connCard">
+          <h3><span data-ico="server"></span> Connexion à CrowdSec</h3>
+          <p class="help" style="margin:0 0 12px">Ces valeurs remplacent les variables d'environnement (LAPI_URL, MACHINE_ID, MACHINE_PASSWORD, LAPI_BOUNCER_KEY, METRICS_URLS) et s'appliquent sans redémarrage. La connexion est testée avant d'enregistrer.</p>
+          <div class="conn-grid">
+            <div class="field"><label for="cnUrl">URL du LAPI</label><input id="cnUrl" type="url" spellcheck="false" placeholder="http://crowdsec:8080"><small class="cn-src" data-src="LAPI_URL"></small></div>
+            <div class="field"><label for="cnId">Machine ID</label><input id="cnId" spellcheck="false" autocomplete="off" placeholder="webui"><small class="cn-src" data-src="MACHINE_ID"></small></div>
+            <div class="field"><label for="cnPw">Mot de passe de la machine</label><input id="cnPw" type="password" autocomplete="new-password" spellcheck="false"><small class="cn-src" data-src="MACHINE_PASSWORD"></small></div>
+            <div class="field"><label for="cnKey">Clé bouncer LAPI (dédoublonnage des blocklists)</label><input id="cnKey" type="password" autocomplete="off" spellcheck="false" placeholder="cscli bouncers add blocklist-import"><small class="cn-src" data-src="LAPI_BOUNCER_KEY"></small></div>
+          </div>
+          <div class="field" style="margin-top:14px"><span class="lbl">URLs de métriques Prometheus (un agent par ligne) <small class="cn-src" data-src="METRICS_URLS"></small></span><div id="cnMetrics" class="cn-metrics"></div><button class="xs" id="cnAddM" type="button">+ Ajouter une source</button></div>
+          <div id="cnTest" class="cn-test"></div>
+          <div class="toolbar" style="margin-top:12px"><button class="on" id="cnSave">Enregistrer</button><button id="cnTestBtn">Tester</button><button id="cnReset">Revenir aux variables d'environnement</button></div>
         </div>
         <div class="c">
           <h3><span data-ico="shield"></span> Réputation CrowdSec CTI</h3>
