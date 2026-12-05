@@ -1816,7 +1816,7 @@ function renderMT() {
   const pt = Object.keys(tc).map(k => { const p = k.split('|'); return [p[0], p[1], tc[k], (tsum[k] || 0) / tc[k] * 1e6]; }).sort((x, y) => y[2] - x[2]);
   $('#mtc').innerHTML = `<div class="c mt-info"><span class="kpi-icon blue">${ICO.metrics}</span><div class="mt-it"><p>${t('Les compteurs Prometheus sont cumulés depuis le démarrage de CrowdSec ; les jauges montrent l\'état actuel.')}</p><div class="mt-vers">${ver}</div></div>${started ? `<div class="mt-pill"><small>${t('Démarré')}</small><b class="mono">${esc(started.toLocaleString(DTL(), { dateStyle: 'short', timeStyle: 'short' }))}</b></div>` : ''}</div>
     <div class="grid mt-kpis">${kp.map(([l, v, sub, ic, cl]) => `<div class="c kpi"><div class="kpi-icon ${cl}">${ICO[ic] || ''}</div><div><div class="kpi-label">${t(l)}</div><div class="kpi-value">${typeof v === 'number' ? fmt(v) : v}</div>${sub ? `<div class="kpi-sub">${sub}</div>` : ''}</div></div>`).join('')}</div>
-    <div class="grid g2 mt-two">
+    <div class="mt-two">
       <div class="c"><h3>${ICO.shield} ${t('Composants de remédiation')}</h3><p class="help">${t('Appels des bouncers au LAPI, regroupés par nom, avec le mode de l\'API des décisions et les routes appelées.')}</p><div class="mt-cards">${bCards}</div><p class="alert-info mt-note">${t('Ce sont des compteurs de l\'API LAPI. Le trafic réellement bloqué par chaque bouncer est dans Security Engines → Efficacité des bouncers.')}</p></div>
       <div class="c"><h3>${ICO.server} ${t('Log processors (machines)')}</h3><p class="help">${t('Activité des machines : les alertes envoyées sont le signal principal, les heartbeats sont montrés à part.')}</p><div class="mt-cards">${mCards}</div></div>
     </div>

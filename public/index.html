@@ -355,7 +355,7 @@
 
     <!-- ======================= PARAMÈTRES ======================= -->
     <section id="st" class="stack hide">
-      <div class="grid g2">
+      <div class="grid st-top">
         <div class="c">
           <h3><span data-ico="settings"></span> Paramètres</h3>
           <div class="field"><label for="lang">Langue de l'interface</label><select id="lang"><option value="fr">Français</option><option value="en">English</option></select></div>
@@ -371,7 +371,18 @@
           <h3><span data-ico="theme"></span> Apparence</h3>
           <div class="field"><label for="thSel">Thème</label><select id="thSel"><option value="dark">Sombre</option><option value="light">Clair</option><option value="system">Système</option></select></div>
         </div>
-        <div class="c w" id="connCard">
+        <div class="c">
+          <h3><span data-ico="shield"></span> Réputation CrowdSec CTI</h3>
+          <p class="help" style="margin:0 0 10px">Clé gratuite à créer dans la Console CrowdSec (Settings → CTI API Keys). Les recherches se font à la demande depuis la fiche d'une IP et restent en cache 7 jours.</p>
+          <div class="toolbar w">
+            <div class="field grow"><label for="ctiKey">Clé API CTI</label><input id="ctiKey" type="password" autocomplete="off" spellcheck="false" placeholder="clé x-api-key"></div>
+            <div class="field"><label for="ctiLim">Quota mensuel</label><input id="ctiLim" type="number" min="1" class="w-sm" placeholder="120"></div>
+          </div>
+          <div id="ctiInfo" class="cti-usage"></div>
+          <div class="toolbar w" style="margin-top:10px"><button id="ctiSave" class="on">Enregistrer</button><button id="ctiClear">Vider le cache</button></div>
+        </div>
+      </div>
+      <div class="c w" id="connCard">
           <h3><span data-ico="server"></span> Connexion à CrowdSec</h3>
           <p class="help" style="margin:0 0 12px">Ces valeurs remplacent les variables d'environnement (LAPI_URL, MACHINE_ID, MACHINE_PASSWORD, LAPI_BOUNCER_KEY, METRICS_URLS) et s'appliquent sans redémarrage. La connexion est testée avant d'enregistrer.</p>
           <div class="conn-grid">
@@ -384,17 +395,6 @@
           <div id="cnTest" class="cn-test"></div>
           <div class="toolbar" style="margin-top:12px"><button class="on" id="cnSave">Enregistrer</button><button id="cnTestBtn">Tester</button><button id="cnReset">Revenir aux variables d'environnement</button></div>
         </div>
-        <div class="c">
-          <h3><span data-ico="shield"></span> Réputation CrowdSec CTI</h3>
-          <p class="help" style="margin:0 0 10px">Clé gratuite à créer dans la Console CrowdSec (Settings → CTI API Keys). Les recherches se font à la demande depuis la fiche d'une IP et restent en cache 7 jours.</p>
-          <div class="toolbar w">
-            <div class="field grow"><label for="ctiKey">Clé API CTI</label><input id="ctiKey" type="password" autocomplete="off" spellcheck="false" placeholder="clé x-api-key"></div>
-            <div class="field"><label for="ctiLim">Quota mensuel</label><input id="ctiLim" type="number" min="1" class="w-sm" placeholder="120"></div>
-          </div>
-          <div id="ctiInfo" class="cti-usage"></div>
-          <div class="toolbar w" style="margin-top:10px"><button id="ctiSave" class="on">Enregistrer</button><button id="ctiClear">Vider le cache</button></div>
-        </div>
-      </div>
     </section>
   </div>
 </main>
