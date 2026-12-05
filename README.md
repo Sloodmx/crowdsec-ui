@@ -46,7 +46,9 @@ A lightweight, self-hosted web dashboard for [CrowdSec](https://www.crowdsec.net
   - **Bulk actions:** select alerts and delete them (with their decisions) in one go; ban an IP or delete an alert straight from its row.
   - **Alert details:** scenario (with a link to the Hub), location, IP / range with a CrowdSec CTI link and AS, target, machine, the decisions taken with their status, the alert context, and an events table (timestamp, domain, method, path, status, user-agent…).
 - **Decisions:** facets (type, origin, scenario, country, AS), ban date, human-readable remaining time, sorting, de-duplication, pagination, and CSV / JSON export.
-- **Statistics:** daily history (7, 30 or 90 days) with comparison to the previous period, repeat offenders, and machines that went silent.
+- **Statistics (long-term history):** daily aggregates kept 12 months by default (`STATS_DAYS`), so history goes beyond the LAPI retention. Periods of 7 days to 12 months, comparison with the previous period plus fixed *last 7 days*, *last 30 days* and *this month* comparisons, activity per day or per week stacked by category, activity by hour of day, a monthly summary, top IPs, repeat offenders, new IPs, top targets and paths, and machines that went silent.
+- **Sites:** one page per targeted domain (from the alert context `target_fqdn`, otherwise the service). Each site card shows alerts, unique IPs, countries, the share of banned IPs and a sparkline; the site page adds the activity chart, targeted paths, user-agents, HTTP statuses, scenarios, countries, IPs, AS and a 12-month weekly history.
+- **Weekly report:** a summary of the past week (alerts, unique IPs, coverage, alerts per day, top countries, sites, scenarios, paths, AS and IPs, new recurring IPs, new countries) compared with the previous week. Generated automatically on the chosen day and hour (server time, `TZ`), kept for 26 weeks, printable to PDF, and sent to the notification channels you pick (ntfy, Gotify, webhook, or Apprise for email), in French or English.
 - **Metrics:** Prometheus metrics aggregated from several CrowdSec instances (parsers, buckets, LAPI latency, bouncers, machines).
 
 ### Security Engine
@@ -55,11 +57,13 @@ These pages need the Docker socket: they run `cscli` inside the CrowdSec contain
 - **Hub:** collections, parsers, scenarios, post-overflows, contexts and AppSec configs and rules, with search and status filters (installed, updates, tainted, local, available). Install, upgrade or remove items, update the hub index or upgrade everything. A detail drawer shows the description, labels (behaviour, MITRE ATT&CK, CVE, confidence), references, dependencies and the YAML source.
 - **Scenarios:** installed scenarios with their alert count, recent activity, last alert and simulation switch, including scenarios that only run on remote agents. Each scenario has a sheet with its recent alerts, top countries and IPs, and a link to all its alerts.
 - **Simulation & Console:** turn simulation mode on globally or per scenario, and manage the data shared with the CrowdSec Console (custom, manual, tainted, context, console management).
+- **Bouncer effectiveness:** what each bouncer actually blocked, from the usage metrics bouncers send to the LAPI (`cscli metrics show bouncers`, CrowdSec 1.6+): blocked requests, packets and volume, processed traffic, active decisions, and a breakdown by origin (local detection, community, manual, blocklists).
 - **Restart CrowdSec:** a banner appears when a change needs a restart, and restarts the CrowdSec container in one click (Docker restart API; the UI waits until it is running again).
 
 ### Response
 - **Quick ban:** from any IP, choose a preset duration (1h, 24h, 7d, 30d) or a custom one, a type (`ban`, `captcha`, `throttle`) and a reason.
 - **IP details:** active decisions covering the IP, recent alerts, country, AS and range, plus a copy button that also works over plain HTTP.
+- **CrowdSec CTI reputation:** with a free CTI API key (set `CTI_API_KEY` or paste it in *Settings*), the IP sheet shows the reputation (malicious, suspicious, known, safe), confidence, background noise score, behaviors, known attacks, classifications and false positives, CVEs, targeted countries, first and last seen, and the aggressiveness / threat / trust / anomaly scores. Lookups are made on demand only (one token each), cached for 7 days and counted against a monthly budget (120 by default, the Community key quota); read-only users only see cached results.
 - **One-click unban** and allowlist removal, always behind a confirmation dialog that shows the exact target.
 - **Allowlists:** create lists, add or remove IPs and CIDR ranges with an optional expiry, and check whether an IP is allowlisted. Adding an IP also lifts its existing bans.
 - **Dynamic DNS:** add a domain name; its A and AAAA records are re-resolved on a schedule and the allowlist is kept in sync.
@@ -182,7 +186,10 @@ All settings are environment variables. Only the LAPI credentials are mandatory.
 | `DOCKER_SOCKET` | `/var/run/docker.sock` | Path of the Docker socket inside the container. |
 | `DATA_DIR` | `/data` | Where state files are stored. |
 | `AUDIT_FILE` | (none) | Path of the audit log, e.g. `/data/audit.log`. |
-| `STATS_DAYS` | `90` | Days of history to keep. |
+| `STATS_DAYS` | `365` | Days of daily statistics to keep (long-term history, sites history, weekly reports). |
+| `CTI_API_KEY` | | CrowdSec CTI API key (can also be set in *Settings*). |
+| `CTI_MONTHLY_LIMIT` | `120` | Maximum CTI lookups per month (Community key quota). |
+| `CTI_CACHE_DAYS` | `7` | How long a CTI result is reused without a new lookup. |
 | `DDNS_INTERVAL` | `300` | Seconds between DNS re-resolutions (minimum 30). |
 | `METRICS_URLS` | (none) | `Name=URL;Name=URL` list of Prometheus endpoints. |
 | `MAP_SERVER_LAT` / `MAP_SERVER_LON` | auto | Force the server position on the map. |
@@ -245,7 +252,7 @@ In short:
   ```
 - **Safe bans:** ranges broader than /8 (IPv4) or /32 (IPv6) are refused, and banning a range that contains your own IP needs an explicit confirmation (`"force": true` through the API).
 - **No third-party scripts:** D3 is bundled and TopoJSON is decoded by a small local module, so the Content-Security-Policy allows scripts from `'self'` only.
-- **Secrets:** notification tokens and custom header values are never returned to the browser, and are masked in logs and errors.
+- **Secrets:** notification tokens, custom header values and the CTI API key are never returned to the browser, and are masked in logs and errors.
 - **Container:** the provided `docker-compose.yml` runs with a read-only filesystem, `no-new-privileges` and no Linux capabilities.
 
 > Mounting the Docker socket gives the container root-equivalent access to the host. Only expose the UI to trusted users, and use `READ_ONLY=true` or a read-only account where writes are not needed.
@@ -272,6 +279,12 @@ All endpoints are under `/api` and require authentication: a session cookie (fro
 | GET | `/api/allowlists/check?ip=` | Check whether an IP is allowlisted. |
 | POST ✎ / DELETE ✎ | `/api/ddns/sync` · `/api/ddns?list=&domain=` | Resync, or stop tracking a domain. |
 | GET | `/api/history` | Daily statistics. |
+| GET | `/api/cti?ip=` | Cached CTI result for an IP (no token used). |
+| POST ✎ | `/api/cti/lookup` | CTI lookup `{ "ip": "…", "refresh": false }` (uses one token unless cached). |
+| GET / POST ✎ | `/api/cti/status`, `/api/cti/config` | CTI quota and cache; set the key, monthly limit or clear the cache. |
+| GET | `/api/engine/bouncers/usage` | Bouncer usage metrics (blocked / processed per origin). |
+| GET | `/api/reports`, `/api/reports/<YYYY-Www>` | Weekly reports list and detail. |
+| POST ✎ | `/api/reports` | `op`: `config`, `generate`, `send`, `delete`. |
 | GET / POST ✎ / DELETE ✎ | `/api/filters[?view=]` | Saved views `{name, view, q, opts, isDefault}` for `alr`, `dec`, `map` and `hs` (no `view` = all). |
 | GET / POST ✎ | `/api/engine/machines` | Log processors; operations `validate`, `delete`. |
 | GET / POST ✎ | `/api/engine/bouncers` | Remediation components; operations `add` (returns the API key once), `delete`. |

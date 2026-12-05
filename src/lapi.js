@@ -424,4 +424,4 @@ async function ipInfo(ip) {
   return out;
 }
 
-module.exports = { login, lapi, lapiDelete, lapiAlerts, getData, startWarm, clearCache, isCapi, isExternal, alertKind, EXT_SCEN, nullIp, ban, unbanValue, deleteDecision, deleteAlert, getAlert, ipInfo, health };
+module.exports = { login, lapi, lapiDelete, alertCtx, lapiAlerts, getData, startWarm, clearCache, isCapi, isExternal, alertKind, EXT_SCEN, nullIp, ban, unbanValue, deleteDecision, deleteAlert, getAlert, ipInfo, health };

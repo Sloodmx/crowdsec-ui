@@ -83,7 +83,7 @@
         <div class="pa hide" data-pa="map"><div class="sv" data-sv="map"></div></div>
         <div class="pa hide" data-pa="alr"><div class="sv" data-sv="alr"></div><div class="btn-group"><button id="alrExport" title="Exporter CSV"><span data-ico="download"></span><span>Exporter CSV</span></button><button id="alrExportJ" title="Exporter JSON"><span>JSON</span></button></div></div>
         <div class="pa hide" data-pa="dec"><div class="sv" data-sv="dec"></div><div class="btn-group"><button id="decExport" title="Exporter CSV"><span data-ico="download"></span><span>Exporter CSV</span></button><button id="decExportJ" title="Exporter JSON"><span>JSON</span></button></div></div>
-        <div class="pa hide" data-pa="hs"><div class="sv" data-sv="hs"></div><select id="hr" aria-label="Période"><option value="7">7 jours</option><option value="30" selected>30 jours</option><option value="90">90 jours</option></select></div>
+        <div class="pa hide" data-pa="hs"><div class="sv" data-sv="hs"></div><select id="hr" aria-label="Période"><option value="7">7 jours</option><option value="30" selected>30 jours</option><option value="90">90 jours</option><option value="180">6 mois</option><option value="365">12 mois</option></select></div>
         <div class="pa hide" data-pa="mt"><label class="inline-field" for="mts"><span>Source</span><select id="mts" class="w-md"></select></label></div>
       </div>
     </div>
@@ -264,7 +264,7 @@
 
     <!-- ======================= STATISTIQUES ======================= -->
     <section id="hs" class="stack hide">
-      <p class="help hs-help"><span data-ico="clock" aria-hidden="true"></span>Collecte horaire : l'historique se remplit dès le premier démarrage.</p>
+      <p class="help hs-help"><span data-ico="clock" aria-hidden="true"></span>Collecte horaire, conservée 12 mois par défaut (STATS_DAYS) : l'historique dépasse la rétention du LAPI.</p>
       <div id="hc" class="stack"></div>
     </section>
 
@@ -371,6 +371,16 @@
           <h3><span data-ico="theme"></span> Apparence</h3>
           <div class="field"><label for="thSel">Thème</label><select id="thSel"><option value="dark">Sombre</option><option value="light">Clair</option><option value="system">Système</option></select></div>
         </div>
+        <div class="c">
+          <h3><span data-ico="shield"></span> Réputation CrowdSec CTI</h3>
+          <p class="help" style="margin:0 0 10px">Clé gratuite à créer dans la Console CrowdSec (Settings → CTI API Keys). Les recherches se font à la demande depuis la fiche d'une IP et restent en cache 7 jours.</p>
+          <div class="toolbar w">
+            <div class="field grow"><label for="ctiKey">Clé API CTI</label><input id="ctiKey" type="password" autocomplete="off" spellcheck="false" placeholder="clé x-api-key"></div>
+            <div class="field"><label for="ctiLim">Quota mensuel</label><input id="ctiLim" type="number" min="1" class="w-sm" placeholder="120"></div>
+          </div>
+          <div id="ctiInfo" class="cti-usage"></div>
+          <div class="toolbar w" style="margin-top:10px"><button id="ctiSave" class="on">Enregistrer</button><button id="ctiClear">Vider le cache</button></div>
+        </div>
       </div>
     </section>
   </div>
@@ -386,5 +396,6 @@
 <script src="/i18n.js"></script>
 <script src="/app.js"></script>
 <script src="/engine.js"></script>
+<script src="/insights.js"></script>
 </body>
 </html>

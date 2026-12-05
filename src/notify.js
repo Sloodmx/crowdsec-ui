@@ -153,4 +153,11 @@ function start() {
   setTimeout(tick, 15000);
 }
 
-module.exports = { notify, publicView, channelNames, hasChannel, op, start, RT };
+/** Envoi vers un canal par identifiant (rapports) : journalisé ; renvoie { ok, error }. */
+async function sendToChannel(id, label, title, body) {
+  await notify({ channel: id, name: label }, title, body);
+  const l = notif.log[0];
+  return l && l.st === 'ok' ? { ok: true } : { ok: false, error: l?.er || 'échec' };
+}
+
+module.exports = { notify, sendToChannel, publicView, channelNames, hasChannel, op, start, RT };

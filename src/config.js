@@ -25,7 +25,7 @@ module.exports = Object.freeze({
   RO: env.READ_ONLY === 'true',
 
   AUDIT_FILE: env.AUDIT_FILE || '',
-  STATS_DAYS: num(env.STATS_DAYS, 90, 1, 3650),
+  STATS_DAYS: num(env.STATS_DAYS, 365, 1, 3650),
   DDNS_INTERVAL: num(env.DDNS_INTERVAL, 300, 30, 86400),
   DATA_DIR: env.DATA_DIR || '/data',
 
@@ -45,6 +45,12 @@ module.exports = Object.freeze({
   // Nouveaux réglages optionnels (valeurs par défaut sûres)
   FEED_MAX_BYTES: num(env.FEED_MAX_BYTES, 25 * 1024 * 1024, 64 * 1024, 200 * 1024 * 1024),
   FEED_CONCURRENCY: num(env.FEED_CONCURRENCY, 3, 1, 8),
+
+  // v3.5 : réputation CrowdSec CTI (clé gratuite « Community » : 120 recherches / mois)
+  CTI_API_KEY: env.CTI_API_KEY || '',
+  CTI_MONTHLY_LIMIT: num(env.CTI_MONTHLY_LIMIT, 120, 1, 1e7),
+  CTI_CACHE_DAYS: num(env.CTI_CACHE_DAYS, 7, 1, 365),
+  CTI_URL: env.CTI_URL || 'https://cti.api.crowdsec.net/v2/smoke/',
 
   PUBLIC_DIR: path.join(__dirname, '..', 'public'),
 });

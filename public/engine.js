@@ -23,6 +23,14 @@ Object.assign(I18N.EN, {
   'Réessayer': 'Retry', 'Indisponible': 'Unavailable', 'inconnu': 'unknown', 'Inconnu': 'Unknown', 'Oui': 'Yes', 'Non': 'No',
   'L\'interface exécute cscli dans le conteneur CrowdSec via le socket Docker. Monte /var/run/docker.sock (lecture seule) dans le conteneur de l\'interface (voir docker-compose.yml).': 'The UI runs cscli inside the CrowdSec container through the Docker socket. Mount /var/run/docker.sock (read-only) into the UI container (see docker-compose.yml).',
   'Impossible de joindre cscli': 'Cannot reach cscli', 'Chargement impossible': 'Could not load',
+  // Efficacité des bouncers (v3.5)
+  'Efficacité des bouncers': 'Bouncer effectiveness', 'Requêtes bloquées': 'Blocked requests', 'Paquets bloqués': 'Blocked packets', 'Volume bloqué': 'Blocked volume', 'IPs bannies appliquées': 'Enforced banned IPs',
+  'Bloqué': 'Blocked', 'Traité': 'Processed', 'Décisions actives': 'Active decisions', 'Par origine': 'By origin', 'Bouncer': 'Bouncer', 'Liste': 'List',
+  'Communauté (CAPI)': 'Community (CAPI)', 'Détection locale': 'Local detection', 'Manuel (cscli)': 'Manual (cscli)', 'Autre': 'Other',
+  'requests': 'requests', 'packets': 'packets', 'bytes': 'bytes', 'ips': 'IPs', 'o': 'B', 'Ko': 'KB', 'Mo': 'MB', 'Go': 'GB', 'To': 'TB',
+  'Métriques d\'usage indisponibles : CrowdSec 1.6 ou plus récent est requis sur le LAPI.': 'Usage metrics unavailable: CrowdSec 1.6 or newer is required on the LAPI.',
+  'Aucune métrique d\'usage reçue pour l\'instant. Les bouncers à jour envoient leurs métriques au LAPI à intervalle régulier (CrowdSec 1.6+).': 'No usage metrics received yet. Up-to-date bouncers send their metrics to the LAPI at regular intervals (CrowdSec 1.6+).',
+  'Ce que les bouncers ont réellement bloqué, d\'après les métriques qu\'ils envoient au LAPI (cumul depuis leur dernier démarrage).': 'What the bouncers actually blocked, from the metrics they send to the LAPI (cumulative since their last start).',
   // Security Engines
   'Machines en ligne': 'Machines online', 'Bouncers actifs': 'Active bouncers', 'Mises à jour disponibles': 'Updates available', 'Mode simulation': 'Simulation mode',
   'en attente de validation': 'pending validation', 'éléments installés': 'installed items', 'modifiés localement': 'modified locally', 'Activée (globale)': 'On (global)', 'Désactivée': 'Off',
@@ -243,8 +251,8 @@ view('eng', 'Security Engines', IC.engine, {
   loader: {
     ttl: 15000,
     fetch: async () => {
-      const [m, b, h, s] = await Promise.all([settle(api('GET', '/api/engine/machines')), settle(api('GET', '/api/engine/bouncers')), settle(shared('hub', hubUrl(), 30000)), settle(shared('sim', '/api/simulation'))]);
-      return { m, b, h, s };
+      const [m, b, h, s, u] = await Promise.all([settle(api('GET', '/api/engine/machines')), settle(api('GET', '/api/engine/bouncers')), settle(shared('hub', hubUrl(), 30000)), settle(shared('sim', '/api/simulation')), settle(shared('busage', '/api/engine/bouncers/usage', 60000))]);
+      return { m, b, h, s, u };
     },
     skeleton() {
       root('eng').innerHTML = `<div class="grid k">${'<div class="c kpi sk"><div class="sk-box"></div><div><div class="sk-line"></div><div class="sk-line lg"></div></div></div>'.repeat(4)}</div>`
@@ -256,7 +264,7 @@ view('eng', 'Security Engines', IC.engine, {
 });
 
 function renderEng(L) {
-  const { m, b, h, s } = L.data, el = root('eng');
+  const { m, b, h, s, u } = L.data, el = root('eng');
   if (m.e || b.e || h.e || s.e) L.at = 0;                     // retente au prochain affichage
   if (m.e && b.e && m.e.status === 503) { el.innerHTML = errCard(m.e, t('Impossible de joindre cscli'), 'eng'); return; }
   const M = m.v?.machines || [], B = b.v?.bouncers || [], MA = M.filter(x => x.status !== 'client');
@@ -282,8 +290,36 @@ function renderEng(L) {
     <div class="c" aria-labelledby="egBh"><div class="card-head"><h3 id="egBh">${IC.bouncer} ${t('Composants de remédiation (bouncers)')} <span class="eg-count">${b.e ? '' : fmt(B.length)}</span></h3>
       <button class="on xs w ml-auto" data-eg="addb">${IC.plus} ${t('Ajouter un bouncer')}</button></div>
       <p class="eg-lead">${t('Les bouncers interrogent le LAPI et appliquent les décisions (pare-feu, reverse proxy…).')}</p>
-      ${b.e ? errCard(b.e, null, 'eng') : nodes(B, 'bouncer')}</div>`;
+      ${b.e ? errCard(b.e, null, 'eng') : nodes(B, 'bouncer')}</div>
+    ${usageCard(u, B)}`;
   paintReload();
+}
+/* Efficacité des bouncers : métriques d'usage envoyées au LAPI (cscli metrics show bouncers). */
+const ORIG = { CAPI: 'Communauté (CAPI)', capi: 'Communauté (CAPI)', crowdsec: 'Détection locale', cscli: 'Manuel (cscli)', '': 'Autre' };
+const origName = o => (ORIG[o] != null ? t(ORIG[o]) : /^lists:/.test(o) ? t('Liste') + ' ' + o.slice(6) : o);
+const bytes = n => { const u = ['o', 'Ko', 'Mo', 'Go', 'To']; let i = 0; while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; } return (i ? n.toFixed(n >= 100 ? 0 : 1) : fmt(n)) + ' ' + t(u[i]); };
+const mval = (m, k) => Object.entries(m || {}).filter(([x]) => x === k).reduce((s, [, v]) => s + v, 0);
+function usageCard(u, B) {
+  const head = `<div class="card-head"><h3>${IC.bouncer} ${t('Efficacité des bouncers')}</h3></div>`;
+  if (!u || u.e) return `<div class="c">${head}${u?.e ? errCard(u.e, null, 'eng') : ''}</div>`;
+  const U = u.v || {};
+  if (U.supported === false) return `<div class="c">${head}<p class="eg-lead">${t('Métriques d\'usage indisponibles : CrowdSec 1.6 ou plus récent est requis sur le LAPI.')}</p></div>`;
+  const L = U.usage || [];
+  if (!L.length) return `<div class="c">${head}<p class="eg-lead">${t('Aucune métrique d\'usage reçue pour l\'instant. Les bouncers à jour envoient leurs métriques au LAPI à intervalle régulier (CrowdSec 1.6+).')}</p></div>`;
+  const tot = k => L.reduce((s, b) => s + mval(b.totals, k), 0);
+  const kp = [['Requêtes bloquées', fmt(tot('dropped:request'))], ['Paquets bloqués', fmt(tot('dropped:packet'))], ['Volume bloqué', bytes(tot('dropped:byte'))], ['IPs bannies appliquées', fmt(Math.max(0, ...L.map(b => mval(b.totals, 'active_decisions:ip'))))]];   // même liste pour chaque bouncer : le max, pas la somme
+  const byName = new Map(B.map(x => [x.name, x]));
+  const rows = L.map(b => {
+    const x = byName.get(b.name) || {}, drop = Object.entries(b.totals).filter(([k]) => k.startsWith('dropped:'));
+    const orig = b.origins.filter(o => Object.keys(o.metrics).some(k => k.startsWith('dropped:'))).slice(0, 5).map(o => `<span class="chip-s" title="${esc(o.origin)}">${esc(origName(o.origin))} · ${Object.entries(o.metrics).filter(([k]) => k.startsWith('dropped:')).map(([k, v]) => k.endsWith(':byte') ? bytes(v) : fmt(v) + ' ' + t(k.split(':')[1] + 's')).join(' / ')}</span>`).join('');
+    const Lb = h => esc(t(h));
+    return `<tr><td class="eg-item"><b>${esc(b.name)}</b><div class="tx-muted">${esc(x.type || '')}</div></td><td class="eg-st">${x.status ? stPill(x.status) : '-'}</td><td data-l="${Lb('Dernier pull')}">${when(x.lastPull)}</td>
+      <td class="n" data-l="${Lb('Bloqué')}">${drop.length ? drop.map(([k, v]) => `<div>${k.endsWith(':byte') ? bytes(v) : fmt(v)} <small class="tx-muted">${t(k.split(':')[1] + 's')}</small></div>`).join('') : '-'}</td>
+      <td class="n" data-l="${Lb('Traité')}">${fmt(mval(b.totals, 'processed:request') || mval(b.totals, 'processed:packet') || 0) || '-'}</td><td class="n" data-l="${Lb('Décisions actives')}">${fmt(mval(b.totals, 'active_decisions:ip')) || '-'}</td><td class="eg-orig">${orig || '<span class="tx-muted">-</span>'}</td></tr>`;
+  }).join('');
+  return `<div class="c">${head}<p class="eg-lead">${t('Ce que les bouncers ont réellement bloqué, d\'après les métriques qu\'ils envoient au LAPI (cumul depuis leur dernier démarrage).')}</p>
+    <div class="grid k eg-usek">${kp.map(([l, v]) => `<div class="c stat"><div class="kpi-label">${t(l)}</div><div class="kpi-value">${v}</div></div>`).join('')}</div>
+    <div class="tw eg-tw"><table class="eg-stack"><thead><tr><th>${t('Bouncer')}</th><th>${t('Statut')}</th><th>${t('Dernier pull')}</th><th class="n">${t('Bloqué')}</th><th class="n">${t('Traité')}</th><th class="n">${t('Décisions actives')}</th><th>${t('Par origine')}</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
 }
 /** Version de type CrowdSec (« v1.6.4 », « v1.8.2-3d369d64 ») : les clients API (curl, scripts…) ont d'autres formats. */
 const CS_VER = /^v\d+\.\d+\.\d+/i;
