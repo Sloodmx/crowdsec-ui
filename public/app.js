@@ -559,7 +559,9 @@ let fT;
 ['aq', 'df'].forEach(id => { $('#' + id).addEventListener('input', () => { clearTimeout(fT); fT = setTimeout(() => { renderActiveChips(id); FILTER_RENDER[id](); }, 150); }); });
 
 /** Filtrage croisé : depuis un classement du dashboard vers une vue filtrée. */
+const XF_HOOKS = {};
 function crossFilter(target, q) {
+  if (XF_HOOKS[target]) { if (mdOpen()) closeModal(undefined, true); XF_HOOKS[target](q); return; }
   const id = target === 'dec' ? 'df' : 'aq';
   if (mdOpen()) closeModal(undefined, true);
   $('#' + id).value = q; renderActiveChips(id);
@@ -679,10 +681,57 @@ async function ipDlg(ip) {
   $('#mdb').innerHTML = `<h3 id="mdTitle" class="ip">${esc(ip)} <button class="xs copy-btn" data-copy="${esc(ip)}" aria-label="${t('Copier l\'IP')}">${ICO.copy}</button></h3>
     <div class="info-grid">${infoCell('Pays', cc(info.cn))}${infoCell('AS', esc(info.as || '-') + (info.asn ? ` <span class="tx-muted">AS${esc(info.asn)}</span>` : ''))}${infoCell('Plage', `<span class="ip">${esc(info.range || '-')}</span>`)}</div>
     ${info.geo === 'ipwho.is' ? `<p class="help" style="margin-top:-6px">${t('Pays et AS fournis par ipwho.is (IP inconnue des alertes CrowdSec).')}</p>` : ''}
-    ${info.err ? `<div class="alert-warn">${esc(info.err)}</div>` : ''}${decisionsBlock(info)}
+    ${info.err ? `<div class="alert-warn">${esc(info.err)}</div>` : ''}<div class="md-section cti-box" id="ctiBox" data-ip="${esc(ip)}"></div>${decisionsBlock(info)}
     <div class="md-section"><h4>${t('Alertes récentes de cette IP')}</h4>${info.alerts?.length ? `<div class="tw"><table><tr><th>#</th><th>${t('Date')}</th><th>${t('Scénario')}</th><th>${t('Machine')}</th></tr>${info.alerts.map(a => `<tr data-ad="${esc(a.id)}" tabindex="0"><td class="tx-muted">${esc(a.id)}</td><td>${fd(a.at)}</td><td>${esc(a.scenario)}</td><td>${esc(a.m)}</td></tr>`).join('')}</table></div>` : `<div class="empty" style="padding:10px">${t('Aucune alerte')}</div>`}</div>
     <div class="md-actions"><button data-md="no">${t('Fermer')}</button>${ipActions(ip)}</div>`;
+  paintCti(ip);
 }
+
+/* =====================================================================
+   RÉPUTATION CROWDSEC CTI (recherche à la demande, résultat mis en cache côté serveur)
+   ===================================================================== */
+let CTI_ST = null, ctiStAt = 0;
+async function ctiStatus(force) { if (force || !CTI_ST || Date.now() - ctiStAt > 60000) { try { CTI_ST = await api('GET', '/api/cti/status'); ctiStAt = Date.now(); } catch { CTI_ST = null; } } return CTI_ST; }
+const REP = { malicious: ['Malveillante', 'rep-bad'], suspicious: ['Suspecte', 'rep-sus'], known: ['Connue', 'rep-known'], safe: ['Sûre', 'rep-ok'], benign: ['Bénigne', 'rep-ok'], unknown: ['Inconnue', 'rep-unk'] };
+const repBadge = r => { const [l, c] = REP[r] || REP.unknown; return `<span class="rep ${c}">${t(l)}</span>`; };
+const bar5 = (l, v) => `<div class="cti-sc"><span>${t(l)}</span><span class="cti-bar"><i style="width:${Math.min(100, (v || 0) / 5 * 100)}%"></i></span><b>${v ?? 0}/5</b></div>`;
+function ctiHtml(r, st) {
+  const d = r.data, ip = r.ip, link = extA('https://app.crowdsec.net/cti/' + encodeURIComponent(ip), t('Voir sur app.crowdsec.net'));
+  const head = `<h4>${t('Réputation CrowdSec CTI')} ${link} <span class="tx-muted cti-when">${t('consultée')} ${ago(r.t)}</span><button class="xs w ml-auto" data-cti-look="${esc(ip)}" data-refresh="1" title="${t('Consomme 1 jeton')}">${ICO.refresh || '↻'} ${t('Actualiser')}</button></h4>`;
+  if (d?.known === false) return head + `<div class="cti-grid"><div>${repBadge('unknown')} <span class="tx-muted">${t('IP absente de la base CTI : aucun signalement de la communauté CrowdSec.')}</span></div></div>`;
+  const chips = (a, cls = '') => a.map(x => `<span class="chip-s ${cls}" title="${esc(x.description || '')}">${esc(x.label)}</span>`).join(' ');
+  const s = d.scores?.overall || {};
+  return head + `<div class="cti-grid">
+    <div class="cti-main">${repBadge(d.reputation)}${d.confidence ? ` <span class="tx-muted">${t('confiance')} : ${esc(t(d.confidence))}</span>` : ''}
+      <div class="cti-noise"><span>${t('Bruit de fond')}</span><span class="cti-bar"><i style="width:${(d.background_noise_score || 0) * 10}%"></i></span><b>${d.background_noise_score || 0}/10</b></div>
+      ${d.false_positives.length ? `<div class="alert-info">${t('Faux positif connu')} : ${chips(d.false_positives)}</div>` : ''}
+      <div class="cti-meta">${d.first_seen ? `<span>${t('Vue la première fois')} : <b>${esc(new Date(d.first_seen).toLocaleDateString(DTL()))}</b></span>` : ''}${d.last_seen ? `<span>${t('Dernière activité')} : <b>${ago(Date.parse(d.last_seen))}</b></span>` : ''}${d.reverse_dns ? `<span>rDNS : <code>${esc(d.reverse_dns)}</code></span>` : ''}${d.ip_range ? `<span>${t('Plage')} <code>${esc(d.ip_range)}</code> · ${t('score')} ${esc(d.ip_range_score)}/5</span>` : ''}</div></div>
+    <div class="cti-scores">${bar5('Agressivité', s.aggressiveness)}${bar5('Menace', s.threat)}${bar5('Confiance', s.trust)}${bar5('Anomalie', s.anomaly)}</div>
+    ${d.behaviors.length ? `<div class="cti-row"><span class="il">${t('Comportements')}</span><div>${chips(d.behaviors, 'beh')}</div></div>` : ''}
+    ${d.attack_details.length ? `<div class="cti-row"><span class="il">${t('Attaques connues')}</span><div>${chips(d.attack_details)}</div></div>` : ''}
+    ${d.classifications.length ? `<div class="cti-row"><span class="il">${t('Classifications')}</span><div>${chips(d.classifications)}</div></div>` : ''}
+    ${d.cves.length ? `<div class="cti-row"><span class="il">CVE</span><div>${d.cves.map(c => `<span class="chip-s">${esc(c)}</span>`).join(' ')}</div></div>` : ''}
+    ${d.target_countries.length ? `<div class="cti-row"><span class="il">${t('Pays ciblés')}</span><div>${d.target_countries.map(([c, p]) => `<span class="chip-s">${flagImg(c)} ${esc(c)} ${esc(p)} %</span>`).join(' ')}</div></div>` : ''}
+  </div>${st ? `<p class="help cti-q">${t('Quota du mois')} : ${fmt(st.used)} / ${fmt(st.limit)}</p>` : ''}`;
+}
+async function paintCti(ip) {
+  const box = $('#ctiBox'); if (!box || box.dataset.ip !== ip) return;
+  let r = null; try { r = await api('GET', '/api/cti?ip=' + encodeURIComponent(ip)); } catch {}
+  const st = await ctiStatus();
+  if (!$('#ctiBox') || $('#ctiBox').dataset.ip !== ip) return;
+  if (r?.data) { box.innerHTML = ctiHtml(r, st); return; }
+  const priv = /^(10\.|127\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|::1|f[cd]|fe80)/i.test(ip);
+  box.innerHTML = `<h4>${t('Réputation CrowdSec CTI')}</h4>` + (priv ? `<p class="help">${t('Adresse privée : pas de réputation publique.')}</p>`
+    : !st?.configured ? `<p class="help">${t('Ajoute une clé CTI gratuite dans Paramètres pour voir la réputation de cette IP.')} <button class="xs" data-go="st">${t('Paramètres')}</button></p>`
+    : `<div class="cti-ask"><button class="w" data-cti-look="${esc(ip)}">${ICO.shield} ${t('Consulter la réputation')}</button><span class="tx-muted">${t('1 jeton')} · ${t('quota du mois')} ${fmt(st.used)} / ${fmt(st.limit)}</span></div><p class="help ro-only">${t('Recherche réservée aux administrateurs (consomme le quota).')}</p>`);
+}
+document.addEventListener('click', async e => {
+  const g = e.target.closest('[data-go]'); if (g && g.closest('#mdb')) { closeModal(undefined, true); go(g.dataset.go); return; }
+  const b = e.target.closest('[data-cti-look]'); if (!b) return;
+  const ip = b.dataset.ctiLook; b.disabled = true;
+  try { const r = await api('POST', '/api/cti/lookup', { ip, refresh: b.dataset.refresh === '1' }); CTI_ST = r.status; ctiStAt = Date.now(); const box = $('#ctiBox'); if (box && box.dataset.ip === ip) box.innerHTML = ctiHtml(r, r.status); $$(`[data-ctib="${CSS.escape(ip)}"]`).forEach(x => { x.innerHTML = r.data?.known === false ? repBadge('unknown') : repBadge(r.data?.reputation); }); }
+  catch (err) { fail(err); b.disabled = false; }
+});
 /* Détail d'une alerte : cartes (scénario, localisation, IP, cible), décisions prises, contexte, événements. */
 const EV_PREF = ['target_fqdn', 'target_host', 'http_verb', 'method', 'http_path', 'target_uri', 'http_status', 'status', 'http_user_agent', 'user_agent', 'target_user', 'service', 'log_type'];
 const EV_SKIP = new Set(['source_ip', 'IsInEU', 'IsoCode', 'ASNNumber', 'ASNOrg', 'SourceRange', 'ASNumber', 'datasource_path', 'datasource_type', 'machine']);
@@ -710,7 +759,7 @@ async function showAlert(id) {
       <div class="ad-cards">
         ${card('Scénario', `${au ? `<small class="tx-muted">${esc(au)}</small>` : ''}<div class="ad-v">${esc(nm)} ${hub ? extA(hub, t('Voir sur le Hub CrowdSec')) : ''}</div><small class="tx-muted">${esc(cat(a.scenario))}${a.scenario_version ? ' · v' + esc(a.scenario_version) : ''}</small>`)}
         ${card('Localisation', `<div class="ad-v">${cc(src.cn)}</div>${geo ? `<small class="mono tx-muted">${lat.toFixed(4)}, ${lon.toFixed(4)} ${extA(`https://www.openstreetmap.org/?mlat=${lat}&mlon=${lon}#map=6/${lat}/${lon}`, 'OpenStreetMap')}</small>` : ''}`)}
-        ${card('IP / plage', `<div class="ad-v"><span class="ip">${esc(ip || src.value || '-')}</span> ${ip && src.scope !== 'Range' ? extA('https://app.crowdsec.net/cti/' + encodeURIComponent(ip), t('Réputation CrowdSec CTI')) : ''} ${ip ? `<button class="xs icon-btn copy-btn" data-copy="${esc(ip)}" aria-label="${t('Copier l\'IP')}">${ICO.copy}</button>` : ''}</div><small class="tx-muted trunc" title="${esc(src.as_name || '')}">${esc(src.as_name || '-')}${src.as_number ? ' · AS' + esc(src.as_number) : ''}</small>${src.range ? `<small class="mono tx-muted">${esc(src.range)}</small>` : ''}`)}
+        ${card('IP / plage', `<div class="ad-v"><span class="ip">${esc(ip || src.value || '-')}</span> ${ip && src.scope !== 'Range' ? extA('https://app.crowdsec.net/cti/' + encodeURIComponent(ip), t('Réputation CrowdSec CTI')) : ''} ${ip ? `<button class="xs icon-btn copy-btn" data-copy="${esc(ip)}" aria-label="${t('Copier l\'IP')}">${ICO.copy}</button>` : ''}</div>${ip ? `<span class="cti-b" data-ctib="${esc(ip)}"></span>` : ''}<small class="tx-muted trunc" title="${esc(src.as_name || '')}">${esc(src.as_name || '-')}${src.as_number ? ' · AS' + esc(src.as_number) : ''}</small>${src.range ? `<small class="mono tx-muted">${esc(src.range)}</small>` : ''}`)}
         ${card('Cible', targets.length ? `<div class="ad-v">${esc(targets[0])}</div>${targets.length > 1 ? `<small class="tx-muted" title="${esc(targets.join(', '))}">+${targets.length - 1} : ${esc(targets.slice(1, 4).join(', '))}</small>` : ''}${cx.tgi ? `<small class="tx-muted">${t('déduit du scénario')}</small>` : ''}` : '<div class="ad-v tx-muted">-</div>')}
         ${card('Machine', `<div class="ad-v">${esc(a.machine || '-')}</div><small class="tx-muted">${cx.kd === 'waf' ? 'WAF / AppSec' : esc(cx.lt || t('Journaux'))}</small>`)}
       </div>
@@ -720,6 +769,7 @@ async function showAlert(id) {
       <div class="md-section"><h4>${t('Contexte')}</h4>${(a.meta || []).length ? `<div class="ctx-t">${a.meta.map(m => `<div class="ctx-k">${esc(m.key)}</div><div class="ctx-v">${(m.values.length ? m.values : ['']).map(v => `<code>${esc(v)}</code>`).join('')}</div>`).join('')}</div>` : `<div class="empty" style="padding:10px">${t('Aucun contexte d\'alerte (voir console/context.yaml de CrowdSec).')}</div>`}</div>
       <details class="md-section ad-ev" ${(a.meta || []).length ? '' : 'open'}><summary><h4>${t('Événements')} (${fmt(a.eventsTotal || 0)})</h4></summary>${(a.events || []).length ? eventsTable(a.events) : `<div class="empty" style="padding:10px">${t('Aucune donnée')}</div>`}</details>
       <div class="md-actions"><button data-md="no">${t('Fermer')}</button>${ip ? `<button data-ipd="${esc(ip)}">${t('Fiche de l\'IP')}</button>` : ''}</div>`;
+    if (ip) api('GET', '/api/cti?ip=' + encodeURIComponent(ip)).then(r => { const el = $(`[data-ctib="${CSS.escape(ip)}"]`); if (el && r?.data) el.innerHTML = (r.data.known === false ? repBadge('unknown') : repBadge(r.data.reputation)) + ` <small class="tx-muted">CTI</small>`; }).catch(() => {});
   } catch (e) { closeModal(false); fail(e); }
 }
 document.addEventListener('click', async e => {
@@ -1733,21 +1783,91 @@ function renderMT() {
    ===================================================================== */
 LOADERS.hs = { ttl: 60000, fetch: () => api('GET', '/api/history'), skeleton() { $('#hc').innerHTML = `<div class="c empty">${t('Chargement…')}</div>`; }, render: () => renderHS() };
 $('#hr').onchange = () => { renderHS(); syncHashSoon(); };
+let STACK_N = 0;                          // identifiants de dégradés uniques (un SVG masqué casse les url(#id) partagés)
+/* Graphique en barres empilées par catégorie (style Console), réutilisable : cols = [{ v: {catégorie: n}, tip, xl }]. */
+function stackChart(el, cols, { H = 240, aria = '', unit = 'alertes' } = {}) {
+  if (!el) return;
+  const cats = Object.keys(COL), N = cols.length;
+  const stacks = cols.map(c => cats.map(k => c.v[k] || 0)), sums = stacks.map(s => s.reduce((a, b) => a + b, 0));
+  if (!sums.some(Boolean)) { el.innerHTML = `<div class="empty act-empty">${t('Aucune donnée')}</div>`; return; }
+  const raw = Math.max(1, ...sums), p10 = 10 ** Math.floor(Math.log10(raw)), top = Math.ceil(raw / (p10 / 2)) * (p10 / 2);
+  const W = Math.max(320, Math.round(el.clientWidth || 900)), L = 52, R = 12, T = 14, Bm = 28, cw = (W - L - R) / N, bw = Math.max(2, Math.min(cw * (N > 60 ? .8 : .72), 90));
+  const y = v => T + (H - T - Bm) * (1 - v / top), every = Math.max(1, Math.ceil(N / Math.floor((W - L) / 72)));
+  const gid = 'scg' + (++STACK_N) + '_';
+  let svg = `<svg class="act-svg" viewBox="0 0 ${W} ${H}" width="100%" height="${H}" role="img" aria-label="${esc(aria)}"><defs>${cats.map((c, k) => `<linearGradient id="${gid}${k}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${COL[c]}" stop-opacity=".95"/><stop offset="1" stop-color="${COL[c]}" stop-opacity=".6"/></linearGradient>`).join('')}</defs>`;
+  for (const v of [0, top / 2, top]) svg += `<line class="act-grid${v ? '' : ' base'}" x1="${L}" x2="${W - R}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}"/><text class="act-yl" x="${L - 8}" y="${(y(v) + 4).toFixed(1)}" text-anchor="end">${kfmtAxis(v)}</text>`;
+  stacks.forEach((s, i) => {
+    const x = L + i * cw + (cw - bw) / 2; let acc = 0; const last = s.findLastIndex(z => z);
+    svg += `<g class="act-col" data-i="${i}">`;
+    s.forEach((v, k) => { if (!v) return; const y1 = y(acc + v), y0 = y(acc); acc += v; svg += `<rect x="${x.toFixed(1)}" y="${y1.toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(1, y0 - y1).toFixed(1)}" fill="url(#${gid}${k})"${k === last ? ' rx="2"' : ''}/>`; });
+    svg += `<rect class="act-hit" x="${(L + i * cw).toFixed(1)}" y="${T}" width="${cw.toFixed(1)}" height="${H - T - Bm}"/></g>`;
+    if (i % every === 0 && cols[i].xl) svg += `<text class="act-xl" x="${(L + i * cw + cw / 2).toFixed(1)}" y="${H - 8}" text-anchor="middle">${esc(cols[i].xl)}</text>`;
+  });
+  el.innerHTML = svg + '</svg>';
+  el.onpointermove = e => {
+    const c = e.target.closest('.act-col'); el.querySelectorAll('.act-col.hl').forEach(x => x !== c && x.classList.remove('hl'));
+    if (!c) { hideTip(); return; }
+    c.classList.add('hl'); const i = +c.dataset.i, s = stacks[i];
+    showTip(`<small>${esc(cols[i].tip)}</small><b>${fmt(sums[i])}</b> ${esc(t(unit))}` + cats.map((k, j) => s[j] ? `<small class="tip-row"><span class="act-dot" style="background:${COL[k]}"></span>${esc(k)} <b>${fmt(s[j])}</b></small>` : '').join(''), e.clientX, e.clientY);
+  };
+  el.onpointerleave = () => { el.querySelectorAll('.act-col.hl').forEach(x => x.classList.remove('hl')); hideTip(); };
+}
+const legendRows = (totals, xf) => { const all = Object.values(totals).reduce((a, b) => a + b, 0) || 1; return Object.entries(totals).filter(e => e[1]).sort((a, b) => b[1] - a[1]).map(([c, n]) => `<${xf ? `button data-xf="${esc(xf(c))}"` : 'div'} class="act-leg"><span class="act-dot" style="background:${COL[c] || '#94a3b8'}"></span><span class="act-ln">${esc(c)}</span><b>${kfmt(n)}</b><span class="act-pc">${(n / all * 100).toFixed(1)}%</span></${xf ? 'button' : 'div'}>`).join(''); };
+
+/* Statistiques longue durée : agrégats journaliers persistés (12 mois par défaut). */
+const dayKey = ms => new Date(ms).toISOString().slice(0, 10);
+function aggDays(DH, ks) {
+  const o = { n: 0, dec: 0, ips: {}, sc: {}, cn: {}, as: {}, m: {}, tg: {}, uri: {}, d: {}, h: new Array(24).fill(0), days: 0 };
+  for (const k of ks) {
+    const d = DH[k]; if (!d) continue; o.days++;
+    o.n += d.n; o.dec += d.dec;
+    for (const f of ['sc', 'cn', 'as', 'm', 'tg', 'uri']) for (const x in d[f] || {}) o[f][x] = (o[f][x] || 0) + d[f][x];
+    for (const x in d.ips) { o.ips[x] = (o.ips[x] || 0) + d.ips[x]; (o.d[x] = o.d[x] || new Set()).add(k); }
+    if (Array.isArray(d.h)) d.h.forEach((v, i) => { o.h[i] += v || 0; });
+  }
+  return o;
+}
 function renderHS() {
   const DH = LOADERS.hs.data?.days || {};
-  const N = +$('#hr').value, dk = i => new Date(Date.now() - i * 864e5).toISOString().slice(0, 10), cur = [...Array(N)].map((_, i) => dk(N - 1 - i)), prev = [...Array(N)].map((_, i) => dk(2 * N - 1 - i));
-  const agg = ks => { const o = { n: 0, dec: 0, ips: {}, sc: {}, cn: {}, as: {}, m: {}, d: {} }; ks.forEach(k => { const d = DH[k]; if (!d) return; o.n += d.n; o.dec += d.dec; for (const f of ['sc', 'cn', 'as', 'm']) for (const x in d[f]) o[f][x] = (o[f][x] || 0) + d[f][x]; for (const x in d.ips) { o.ips[x] = (o.ips[x] || 0) + d.ips[x]; (o.d[x] = o.d[x] || new Set()).add(k); } }); return o; };
-  const C = agg(cur), P = agg(prev), Ln = o => Object.keys(o).length;
+  const N = +$('#hr').value, now = Date.now(), keys = (n, off = 0) => [...Array(n)].map((_, i) => dayKey(now - (off + n - 1 - i) * 864e5));
+  const cur = keys(N), prev = keys(N, N);
+  const C = aggDays(DH, cur), P = aggDays(DH, prev), Ln = o => Object.keys(o).length;
   const pc = (a, b) => (b ? `<span class="delta ${a > b ? 'up' : 'down'}">${a > b ? '▲' : '▼'} ${Math.abs((a - b) / b * 100).toFixed(0)} %</span>` : a ? `<span class="delta up">▲ ${t('nouveau')}</span>` : '');
   const kp = [['Alertes', C.n, P.n], ['IPs uniques', Ln(C.ips), Ln(P.ips)], ['Pays', Ln(C.cn), Ln(P.cn)], ['Scénarios', Ln(C.sc), Ln(P.sc)]];
   const top10 = o => Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, 10);
   const rec = Object.entries(C.d).filter(([, s]) => s.size >= 3).map(([ip, s]) => [ip, s.size]).sort((a, b) => b[1] - a[1]).slice(0, 10), quiet = Object.keys(P.m).filter(m => !C.m[m]).map(m => [m, P.m[m]]);
+  const newIps = Object.entries(C.ips).filter(([ip]) => !P.ips[ip]).sort((a, b) => b[1] - a[1]).slice(0, 10);
+  // Comparaisons fixes : 7 j, 30 j, mois en cours (même nombre de jours que le mois précédent).
+  const today = new Date(), dom = today.getDate();
+  const mStart = new Date(today.getFullYear(), today.getMonth(), 1), pmStart = new Date(today.getFullYear(), today.getMonth() - 1, 1);
+  const span = (a, n) => [...Array(n)].map((_, i) => dayKey(a.getTime() + i * 864e5 + 12 * 36e5));
+  const cmp = [['7 derniers jours', keys(7), keys(7, 7), '7 j précédents'], ['30 derniers jours', keys(30), keys(30, 30), '30 j précédents'], ['Ce mois-ci', span(mStart, dom), span(pmStart, dom), 'même période le mois dernier']]
+    .map(([l, a, b, lb]) => { const A = aggDays(DH, a), B = aggDays(DH, b); return `<div class="c stat hs-cmp"><div class="kpi-label">${t(l)}</div><div class="kpi-value">${fmt(A.n)} <small>${t('alertes')}</small></div><div class="stat-foot">${pc(A.n, B.n)} <span>${t('vs')} ${t(lb)} (${fmt(B.n)})</span></div><div class="stat-foot"><span>${fmt(Ln(A.ips))} ${t('IPs uniques')}</span> ${pc(Ln(A.ips), Ln(B.ips))}</div></div>`; }).join('');
+  // Graphique : par jour jusqu'à 90 j, par semaine (lundi) au-delà.
+  const weekly = N > 90, cols = [], catTot = {};
+  const addSc = (v, d) => { for (const sc in d?.sc || {}) { const c = cat(sc); v[c] = (v[c] || 0) + d.sc[sc]; catTot[c] = (catTot[c] || 0) + d.sc[sc]; } };
+  if (!weekly) cur.forEach(k => { const v = {}; addSc(v, DH[k]); cols.push({ v, tip: new Date(k + 'T12:00:00Z').toLocaleDateString(DTL(), { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }), xl: new Date(k + 'T12:00:00Z').toLocaleDateString(DTL(), { day: '2-digit', month: 'short' }) }); });
+  else {
+    const W = new Map();
+    cur.forEach(k => { const d = new Date(k + 'T12:00:00Z'), wd = (d.getUTCDay() + 6) % 7, mon = dayKey(d.getTime() - wd * 864e5); const v = W.get(mon) || {}; addSc(v, DH[k]); W.set(mon, v); });
+    for (const [mon, v] of W) { const d = new Date(mon + 'T12:00:00Z'); cols.push({ v, tip: t('Semaine du') + ' ' + d.toLocaleDateString(DTL(), { day: 'numeric', month: 'long', year: 'numeric' }), xl: d.toLocaleDateString(DTL(), { day: '2-digit', month: 'short' }) }); }
+  }
+  // Heures (UTC stockées -> heure locale du navigateur).
+  const off = -new Date().getTimezoneOffset() / 60, hl = new Array(24).fill(0); C.h.forEach((v, i) => { hl[((i + Math.round(off)) % 24 + 24) % 24] += v; });
+  // Résumé mensuel (12 derniers mois disponibles).
+  const months = new Map();
+  for (const k of Object.keys(DH).sort()) { const m = k.slice(0, 7), x = months.get(m) || []; x.push(k); months.set(m, x); }
+  const mrows = [...months.entries()].slice(-12).reverse().map(([m, ks]) => { const A = aggDays(DH, ks), tsc = top10(A.sc)[0], tcn = top10(A.cn)[0], ttg = top10(A.tg)[0]; return `<tr><td>${esc(new Date(m + '-15T12:00:00Z').toLocaleDateString(DTL(), { month: 'long', year: 'numeric' }))}</td><td class="n">${fmt(A.n)}</td><td class="n">${fmt(Ln(A.ips))}</td><td class="n">${fmt(Ln(A.cn))}</td><td>${tsc ? esc(tsc[0]) : '-'}</td><td>${tcn ? cc(tcn[0]) : '-'}</td><td>${ttg ? esc(ttg[0]) : '-'}</td></tr>`; }).join('');
+  const first = Object.keys(DH).sort()[0];
   $('#hc').innerHTML = `<div class="grid k">${kp.map(([l, a, b]) => `<div class="c stat"><div class="kpi-label">${t(l)}</div><div class="kpi-value">${fmt(a)}</div><div class="stat-foot">${pc(a, b)} <span>${t('vs période préc.')}</span></div></div>`).join('')}
     <div class="c stat"><div class="kpi-label">${t('Couverture')}</div><div class="kpi-value">${C.n ? Math.round(C.dec / C.n * 100) : 0} %</div><div class="stat-foot">${fmt(C.n - C.dec)} ${t('alertes sans décision')}</div></div></div>
-    <div class="c"><h3>${t('Activité par jour')}</h3><div id="hsChart" class="chart-wrap"></div></div>
-    <div class="grid g2">${list('Top IPs', top10(C.ips), { ban: true, fmt: k => `<span class="ip">${esc(k)}</span>` })}${list('Récidivistes (≥ 3 jours)', rec, { ban: true, fmt: k => `<span class="ip">${esc(k)}</span>` })}${list('Top scénarios', top10(C.sc))}${list('Top pays', top10(C.cn), { fmt: cc })}${list('Top AS', top10(C.as))}${list('Top machines', top10(C.m))}${list('Machines silencieuses (actives période préc.)', quiet)}</div>`;
+    <div class="grid g3 hs-cmps">${cmp}</div>
+    <div class="c flush act-card"><div class="card-head hs-head"><h3>${t(weekly ? 'Activité par semaine' : 'Activité par jour')}</h3><span class="tx-muted ml-auto">${first ? t('Données depuis le') + ' ' + esc(new Date(first + 'T12:00:00Z').toLocaleDateString(DTL(), { dateStyle: 'long' })) : ''}</span></div><div id="hsChart" class="act-body"></div><div class="act-legend">${legendRows(catTot, c => 'alr|category=' + qv(c))}</div></div>
+    <div class="c"><h3>${t('Heures d\'activité')} <span class="tx-muted hs-sub">(${t('heure locale')})</span></h3><div class="hs-hours">${hl.map((v, i) => { const mx = Math.max(1, ...hl); return `<div class="hs-h" title="${String(i).padStart(2, '0')}:00 · ${fmt(v)} ${t('alertes')}"><i style="height:${Math.max(v ? 6 : 2, v / mx * 100).toFixed(0)}%;opacity:${(.35 + .65 * v / mx).toFixed(2)}"></i><small>${i % 3 ? '' : String(i).padStart(2, '0')}</small></div>`; }).join('')}</div>${C.h.some(Boolean) ? '' : `<p class="help">${t('Les heures sont collectées depuis la version 3.5.')}</p>`}</div>
+    <div class="grid g2">${list('Top IPs', top10(C.ips), { ban: true, fmt: k => `<span class="ip">${esc(k)}</span>` })}${list('Récidivistes (≥ 3 jours)', rec, { ban: true, fmt: k => `<span class="ip">${esc(k)}</span>` })}${list('Nouvelles IPs (absentes de la période préc.)', newIps, { ban: true, fmt: k => `<span class="ip">${esc(k)}</span>` })}${list('Top cibles', top10(C.tg), { xf: k => 'sites|' + k })}${list('Chemins les plus visés', top10(C.uri), { fmt: k => `<code>${esc(k)}</code>` })}${list('Top scénarios', top10(C.sc))}${list('Top pays', top10(C.cn), { fmt: cc })}${list('Top AS', top10(C.as))}${list('Top machines', top10(C.m))}${list('Machines silencieuses (actives période préc.)', quiet)}</div>
+    <div class="c"><h3>${t('Résumé mensuel')}</h3><div class="tw"><table><tr><th>${t('Mois')}</th><th class="n">${t('Alertes')}</th><th class="n">${t('IPs uniques')}</th><th class="n">${t('Pays')}</th><th>${t('Top scénario')}</th><th>${t('Top pays')}</th><th>${t('Top cible')}</th></tr>${mrows || `<tr class="empty-row"><td colspan="7">${t('Aucune donnée')}</td></tr>`}</table></div></div>`;
   syncHashSoon();
-  barChart($('#hsChart'), cur.map(k => DH[k]?.n || 0), { cls: 'amber', aria: t('Activité par jour'), label: i => new Date(cur[i] + 'T12:00:00Z').toLocaleDateString(DTL(), { weekday: 'short', day: 'numeric', month: 'short' }) });
+  stackChart($('#hsChart'), cols, { aria: t('Activité') });
 }
 
 /* =====================================================================
@@ -1843,11 +1963,26 @@ $('#cba').onclick = async () => { if (await blo({ op: 'addCustom', name: $('#cbn
    PARAMÈTRES
    ===================================================================== */
 async function loadSettings(force) {
+  paintCtiSettings(force);
   const el = $('#srvInfo'); el.textContent = t('Chargement…');
   try { const s = serverPos(await loadMapCfg(force)); el.textContent = s ? `${s.name} · ${s.lat.toFixed(3)}, ${s.lon.toFixed(3)}${s.ip ? ' · ' + s.ip : ''}` : t('Position indisponible (accès Internet requis).'); }
   catch { el.textContent = t('Position indisponible'); }
 }
 $('#srvRefresh').onclick = () => loadSettings(true);
+async function paintCtiSettings(force) {
+  const s = await ctiStatus(force), el = $('#ctiInfo'); if (!el) return;
+  if (!s) { el.textContent = t('Indisponible'); return; }
+  $('#ctiKey').placeholder = s.configured ? '********' : t('clé x-api-key');
+  $('#ctiKey').disabled = s.fromEnv; if (s.fromEnv) $('#ctiKey').title = t('Définie par la variable CTI_API_KEY');
+  $('#ctiLim').value = s.limit;
+  const p = Math.min(100, s.used / Math.max(1, s.limit) * 100);
+  el.innerHTML = `<div class="cti-sc"><span>${t('Utilisé ce mois-ci')}</span><span class="cti-bar"><i style="width:${p.toFixed(0)}%"></i></span><b>${fmt(s.used)} / ${fmt(s.limit)}</b></div><p class="help">${s.configured ? (s.fromEnv ? t('Clé fournie par CTI_API_KEY.') : t('Clé enregistrée.')) : t('Aucune clé configurée.')} · ${fmt(s.cached)} ${t('IP en cache')}</p>`;
+}
+$('#ctiSave').onclick = async () => {
+  const b = {}; if ($('#ctiKey').value) b.key = $('#ctiKey').value.trim(); if ($('#ctiLim').value) b.limit = +$('#ctiLim').value;
+  try { CTI_ST = await api('POST', '/api/cti/config', b); ctiStAt = Date.now(); $('#ctiKey').value = ''; paintCtiSettings(); toast(t('Enregistré')); } catch (e) { fail(e); }
+};
+$('#ctiClear').onclick = async () => { if (!await confirmDlg({ title: t('Vider le cache CTI ?'), body: esc(t('Les prochaines consultations consommeront de nouveau des jetons.')), ok: t('Vider'), danger: true })) return; try { CTI_ST = await api('POST', '/api/cti/config', { clearCache: true }); paintCtiSettings(); toast(t('Action effectuée')); } catch (e) { fail(e); } };
 $('#lang').value = I18N.lang;
 $('#lang').onchange = e => {
   I18N.setLang(e.target.value);
@@ -1918,6 +2053,8 @@ window.CSUI = Object.freeze({
   onData: f => DATA_LISTENERS.push(f), get data() { return D; }, get tab() { return tab; }, ls,
   // v3 (ajouts) : groupes de navigation, langage de requête, en-tête de page
   groups: NAV_GROUPS, parseQ, serQ, filt, closePops, updateHeader,
+  // v3.5 : graphiques empilés, filtrage croisé vers une vue extension, réputation CTI
+  stackChart, legendRows, kfmt, onCrossFilter: (target, fn) => { XF_HOOKS[target] = fn; }, ctiStatus, repBadge, crossFilter, dtag, qv,
 });
 
 /* =====================================================================

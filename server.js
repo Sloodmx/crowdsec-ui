@@ -21,6 +21,8 @@ const metrics = require('./src/metrics');
 const settings = require('./src/settings');
 const engine = require('./src/engine');
 const sessions = require('./src/sessions');
+const cti = require('./src/cti');
+const report = require('./src/report');
 
 /* ---------- Fichiers statiques (liste blanche, chargés au démarrage) ---------- */
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.png': 'image/png' };
@@ -35,13 +37,13 @@ try {
 } catch (e) { console.error('public/ introuvable :', e.message); }
 /* Version + anti-cache : index.html référence app.js?v=<empreinte>, donc tout nouveau déploiement
    force le navigateur à recharger les scripts et la feuille de style. */
-const VERSION = '3.4.2';
+const VERSION = '3.5.0';
 /* Pour index.html et login.html : références vers les ressources avec empreinte (?v=…) + version. */
 for (const page of ['/index.html', '/login.html']) {
   const idx = STATIC.get(page);
   if (!idx) continue;
   let html = idx.body.toString('utf8');
-  for (const f of ['/app.css', '/engine.css', '/i18n.js', '/app.js', '/engine.js', '/d3.min.js', '/topo.js', '/login.js']) { const a = STATIC.get(f); if (a) html = html.split(`"${f}"`).join(`"${f}?v=${a.etag.slice(1, 9)}"`); }
+  for (const f of ['/app.css', '/engine.css', '/i18n.js', '/app.js', '/engine.js', '/insights.js', '/d3.min.js', '/topo.js', '/login.js']) { const a = STATIC.get(f); if (a) html = html.split(`"${f}"`).join(`"${f}?v=${a.etag.slice(1, 9)}"`); }
   html = html.replace('</head>', `<meta name="app-version" content="${VERSION}">\n</head>`);
   const body = Buffer.from(html);
   STATIC.set(page, { ...idx, body, gz: zlib.gzipSync(body), etag: '"' + crypto.createHash('sha1').update(body).digest('hex').slice(0, 16) + '"' });
@@ -198,6 +200,15 @@ const routes = [
   ['GET', /^\/api\/alert\/(\d+)$/, c => lapi.getAlert(c.m[1])],
   ['DELETE', /^\/api\/alert\/(\d+)$/, async c => { await lapi.deleteAlert(c.m[1]); c.audit({ id: c.m[1] }); return { ok: 1 }; }, true],
   ['GET', '/api/history', () => stats.get()],
+  // v3.5 : réputation CTI, rapports hebdomadaires
+  ['GET', '/api/cti/status', () => cti.status()],
+  ['GET', '/api/cti', c => cti.cachedOf(String(c.q.get('ip') || '').trim()) || { ip: c.q.get('ip'), cached: false, data: null }],
+  ['GET', '/api/cti/cached', c => cti.cachedMany(String(c.q.get('ips') || '').split(',').map(s => s.trim()).filter(Boolean))],
+  ['POST', '/api/cti/lookup', async c => { const b = await c.body(); const r = await cti.lookup(b.ip, { refresh: b.refresh === true }); c.audit({ ip: b.ip, cached: r.cached }); return { ...r, status: cti.status() }; }, true],
+  ['POST', '/api/cti/config', async c => { const b = await c.body(); const r = await cti.config(b); c.audit({ key: b.key !== undefined && b.key !== '********', limit: b.limit, clearCache: !!b.clearCache }); return r; }, true],
+  ['GET', '/api/reports', () => report.view()],
+  ['GET', /^\/api\/reports\/(\d{4}-W\d{2})$/, c => report.get(c.m[1])],
+  ['POST', '/api/reports', async c => { const b = await c.body(); const r = await report.op(b); c.audit({ op: b.op, id: b.id }); return r; }, true],
   ['GET', '/api/filters', c => settings.filters(c.q.get('view'))],
   ['POST', '/api/filters', async c => settings.saveFilter(await c.body()), true],
   ['DELETE', '/api/filters', c => settings.deleteFilter(c.q.get('name'), c.q.get('view')), true],
@@ -210,6 +221,7 @@ const routes = [
   ['GET', '/api/engine/machines', () => engine.machines()],
   ['POST', '/api/engine/machines', async c => { const b = await c.body(); const r = await engine.machineOp(b); c.audit({ op: b.op, name: b.name }); return r; }, true],
   ['GET', '/api/engine/bouncers', () => engine.bouncers()],
+  ['GET', '/api/engine/bouncers/usage', () => engine.bouncerUsage()],
   ['POST', '/api/engine/bouncers', async c => { const b = await c.body(); const r = await engine.bouncerOp(b); c.audit({ op: b.op, name: b.name }); return r; }, true],
   ['POST', '/api/engine/reload', async c => { const r = await engine.reload(); c.audit(); return r; }, true],
   ['GET', '/api/hub', c => engine.hub(c.q.get('refresh') === '1')],
@@ -335,6 +347,7 @@ server.listen(C.PORT, () => {
   lapi.startWarm();
   allowlists.start();
   stats.start();
+  report.start();
   notify.start();
   blocklists.start();
 });

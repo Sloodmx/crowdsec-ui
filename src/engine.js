@@ -422,11 +422,54 @@ function consoleOp(b) {
 
 const machines = () => cached('machines', machinesNow);
 const bouncers = () => cached('bouncers', bouncersNow);
+
+/*
+ * Efficacité des bouncers : « cscli metrics show bouncers -o json » (CrowdSec ≥ 1.6, bouncers qui envoient
+ * leurs métriques d'usage au LAPI). Structure : bouncer -> origine -> métrique -> unité -> valeur.
+ * Exemples de métriques : dropped (byte, packet, request), processed, active_decisions.
+ */
+function normUsage(j) {
+  const src = j && typeof j === 'object' ? (j.bouncers && typeof j.bouncers === 'object' ? j.bouncers : j) : {};
+  const out = [];
+  for (const [name, origins] of Object.entries(src)) {
+    if (!origins || typeof origins !== 'object') continue;
+    const b = { name: String(name).slice(0, 100), origins: [], totals: {} };
+    for (const [origin, metrics] of Object.entries(origins)) {
+      if (!metrics || typeof metrics !== 'object') continue;
+      const o = { origin: origin || '', metrics: {} };
+      for (const [m, units] of Object.entries(metrics)) {
+        if (!units || typeof units !== 'object') continue;
+        for (const [u, v] of Object.entries(units)) {
+          const n = Number(v); if (!Number.isFinite(n)) continue;
+          const key = `${m.replace(/_gauge$/, '')}:${u}`;
+          o.metrics[key] = (o.metrics[key] || 0) + n;
+          b.totals[key] = (b.totals[key] || 0) + n;
+        }
+      }
+      b.origins.push(o);
+    }
+    b.origins.sort((x, y) => sumDropped(y.metrics) - sumDropped(x.metrics));
+    out.push(b);
+  }
+  return out;
+}
+const sumDropped = m => Object.entries(m).filter(([k]) => k.startsWith('dropped:')).reduce((s, [, v]) => s + v, 0);
+async function bouncerUsageNow() {
+  const r = await docker.cscliJson(['metrics', 'show', 'bouncers', '-o', 'json'], { timeout: 30000 });
+  if (r.exitCode !== 0) {
+    const msg = clean(r.stderr || r.stdout).trim();
+    if (/unknown|invalid argument|accepts|no such/i.test(msg)) return { supported: false, usage: [], note: 'cscli trop ancien (CrowdSec ≥ 1.6 requis)' };
+    throw cliError(r);
+  }
+  let j = null; try { j = parseJson(r.stdout); } catch {}
+  return { supported: true, usage: normUsage(j) };
+}
+const bouncerUsage = () => cached('bouncerUsage', bouncerUsageNow, 60000);
 const simulation = () => cached('simulation', simulationNow);
 const consoleStatus = () => cached('console', consoleStatusNow);
 
 module.exports = {
-  machines, machineOp, bouncers, bouncerOp, hub, hubItem, hubOp, reload, simulation, simulationOp, consoleStatus, consoleOp,
+  machines, machineOp, bouncers, bouncerOp, bouncerUsage, hub, hubItem, hubOp, reload, simulation, simulationOp, consoleStatus, consoleOp,
   // exportés pour les tests
-  _: { normMachine, normBouncer, parseVersion, hubState, parseSimText, parseConsoleText, extractKey, cliError },
+  _: { normUsage, normMachine, normBouncer, parseVersion, hubState, parseSimText, parseConsoleText, extractKey, cliError },
 };

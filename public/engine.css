@@ -232,3 +232,9 @@ a.eg-tag:hover{border-color:var(--accent);color:var(--accent-tx)}
   .eg-trunc{max-width:150px}
   .card-head .ml-auto{margin-left:0}
 }
+
+/* Efficacité des bouncers (v3.5) */
+.eg-orig{white-space:normal;min-width:260px}
+@media(max-width:640px){.eg-orig{min-width:0;flex-basis:100%}}
+.eg-orig .chip-s{white-space:nowrap}
+.eg-usek{margin-bottom:14px}
