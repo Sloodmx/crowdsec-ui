@@ -132,7 +132,9 @@ function ddnsDelete(list, domain) {
 }
 
 function start() {
-  setInterval(() => syncAll().catch(e => console.error('ddns:', e.message)), C.DDNS_INTERVAL * 1000);
+  // Boucle relancée à chaque tour : un intervalle modifié dans Paramètres s'applique au tour suivant.
+  const loop = () => setTimeout(() => syncAll().catch(e => console.error('ddns:', e.message)).finally(loop), C.DDNS_INTERVAL * 1000).unref?.();
+  loop();
   setTimeout(() => syncAll().catch(e => console.error('ddns:', e.message)), 5000);
 }
 

@@ -7,6 +7,7 @@
 const C = require('./config');
 const store = require('./store');
 const lapi = require('./lapi');
+const docker = require('./docker');
 const { bad, httpUrl, isMetadataUrl, redact } = require('./util');
 
 const MASK = '********';
@@ -19,6 +20,7 @@ function view() {
   return {
     lapiUrl: C.LAPI_URL, machineId: C.MACHINE_ID, hasPassword: !!C.MACHINE_PASSWORD, hasBouncerKey: !!C.LAPI_BOUNCER_KEY,
     metrics: parseMetrics(C.METRICS_URLS).map(m => ({ name: m.name, url: maskUrl(m.url) })),
+    container: C.CROWDSEC_CONTAINER, ddnsInterval: C.DDNS_INTERVAL, statsDays: C.STATS_DAYS,
     sources: Object.fromEntries(C.conn.KEYS.map(k => [k, src(k)])),
   };
 }
@@ -40,6 +42,17 @@ function normalize(b) {
   if (b.bouncerKey !== undefined && b.bouncerKey !== MASK && b.bouncerKey !== '') {
     if (b.bouncerKey === null) p.LAPI_BOUNCER_KEY = null;
     else { const v = String(b.bouncerKey).trim(); if (!/^[\w.+/=-]{8,256}$/.test(v)) throw bad('Clé bouncer invalide'); p.LAPI_BOUNCER_KEY = v; }
+  }
+  if (b.container !== undefined) {
+    if (b.container === null) p.CROWDSEC_CONTAINER = null;
+    else { const v = String(b.container).trim(); if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(v)) throw bad('Nom de conteneur invalide'); p.CROWDSEC_CONTAINER = v; }
+  }
+  for (const [f, k] of [['ddnsInterval', 'DDNS_INTERVAL'], ['statsDays', 'STATS_DAYS']]) {
+    if (b[f] === undefined) continue;
+    if (b[f] === null) { p[k] = null; continue; }
+    const [lo, hi] = C.conn.NUM[k], n = Number(b[f]);
+    if (!Number.isInteger(n) || n < lo || n > hi) throw bad(`${k === 'STATS_DAYS' ? 'Rétention' : 'Intervalle DDNS'} invalide (${lo} à ${hi})`);
+    p[k] = String(n);
   }
   if (b.metrics !== undefined) {
     if (b.metrics === null) p.METRICS_URLS = null;
@@ -78,6 +91,8 @@ async function test(b) {
   const p = normalize(b), g = (k, def) => (p[k] === undefined ? def : p[k] === null ? C.conn.envValue(k) : p[k]);
   const out = { lapi: await testLapi(g('LAPI_URL', C.LAPI_URL), g('MACHINE_ID', C.MACHINE_ID), g('MACHINE_PASSWORD', C.MACHINE_PASSWORD)) };
   out.metrics = await testMetrics(parseMetrics(g('METRICS_URLS', C.METRICS_URLS)));
+  const name = g('CROWDSEC_CONTAINER', C.CROWDSEC_CONTAINER);
+  out.container = { name, ...(await docker.probe(name)) };
   return out;
 }
 async function save(b) {
@@ -91,6 +106,7 @@ async function save(b) {
   const saved = C.conn.set(p);
   await store.save('connection.json', saved);
   if (lapiChanged || p.LAPI_BOUNCER_KEY !== undefined) { lapi.resetConnection(); lapi.clearCache(); }
+  if (p.CROWDSEC_CONTAINER !== undefined) docker.health.at = 0;        // revérifie le nouveau conteneur
   return view();
 }
 module.exports = { view, test, save, _: { normalize, maskUrl } };

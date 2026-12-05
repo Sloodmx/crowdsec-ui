@@ -17,15 +17,18 @@ const optNum = v => (v !== undefined && v !== '' && Number.isFinite(+v) ? +v : n
  * comme avant, et un changement s'applique sans redémarrage.
  */
 const fs = require('fs');
-const CONN_KEYS = ['LAPI_URL', 'MACHINE_ID', 'MACHINE_PASSWORD', 'LAPI_BOUNCER_KEY', 'METRICS_URLS'];
+const CONN_KEYS = ['LAPI_URL', 'MACHINE_ID', 'MACHINE_PASSWORD', 'LAPI_BOUNCER_KEY', 'METRICS_URLS', 'CROWDSEC_CONTAINER', 'DDNS_INTERVAL', 'STATS_DAYS'];
+/** Clés numériques : [min, max]. */
+const CONN_NUM = { DDNS_INTERVAL: [30, 86400], STATS_DAYS: [1, 3650] };
 const ENV_CONN = {
   LAPI_URL: (env.LAPI_URL || 'http://crowdsec:8080').replace(/\/+$/, ''), MACHINE_ID: env.MACHINE_ID || '', MACHINE_PASSWORD: env.MACHINE_PASSWORD || '',
   LAPI_BOUNCER_KEY: env.LAPI_BOUNCER_KEY || '', METRICS_URLS: env.METRICS_URLS || '',
+  CROWDSEC_CONTAINER: env.CROWDSEC_CONTAINER || 'crowdsec', DDNS_INTERVAL: num(env.DDNS_INTERVAL, 300, 30, 86400), STATS_DAYS: num(env.STATS_DAYS, 365, 1, 3650),
 };
 const CONN_FILE = path.join(env.DATA_DIR || '/data', 'connection.json');
 let UI_CONN = {};
 try { const j = JSON.parse(fs.readFileSync(CONN_FILE, 'utf8')); if (j && typeof j === 'object') for (const k of CONN_KEYS) if (typeof j[k] === 'string') UI_CONN[k] = j[k]; } catch {}
-const connGet = k => (UI_CONN[k] !== undefined ? UI_CONN[k] : ENV_CONN[k]);
+const connGet = k => { if (UI_CONN[k] === undefined) return ENV_CONN[k]; const r = CONN_NUM[k]; return r ? num(UI_CONN[k], ENV_CONN[k], r[0], r[1]) : UI_CONN[k]; };
 
 const C = {
   PORT: num(env.PORT, 3000, 1, 65535),
@@ -38,11 +41,8 @@ const C = {
   RO: env.READ_ONLY === 'true',
 
   AUDIT_FILE: env.AUDIT_FILE || '',
-  STATS_DAYS: num(env.STATS_DAYS, 365, 1, 3650),
-  DDNS_INTERVAL: num(env.DDNS_INTERVAL, 300, 30, 86400),
   DATA_DIR: env.DATA_DIR || '/data',
 
-  CROWDSEC_CONTAINER: env.CROWDSEC_CONTAINER || 'crowdsec',
   DOCKER_SOCKET: env.DOCKER_SOCKET || '/var/run/docker.sock',
 
   MAP_SERVER_LAT: optNum(env.MAP_SERVER_LAT),
@@ -69,7 +69,7 @@ const C = {
 for (const k of CONN_KEYS) Object.defineProperty(C, k, { get: () => connGet(k), enumerable: true });
 /** Connexion : origine de chaque valeur, et mise à jour (null = revenir à la variable d'environnement). */
 C.conn = Object.freeze({
-  KEYS: CONN_KEYS, FILE: CONN_FILE,
+  KEYS: CONN_KEYS, NUM: CONN_NUM, FILE: CONN_FILE,
   source: k => (UI_CONN[k] !== undefined ? 'ui' : ENV_CONN[k] ? 'env' : 'none'),
   envValue: k => ENV_CONN[k],
   set(patch) { const next = { ...UI_CONN }; for (const [k, v] of Object.entries(patch)) { if (!CONN_KEYS.includes(k)) continue; if (v === null) delete next[k]; else next[k] = String(v); } UI_CONN = next; return { ...UI_CONN }; },

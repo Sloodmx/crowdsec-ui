@@ -15,7 +15,8 @@ services:
     cap_drop:
       - ALL
     environment:
-      # LAPI_URL, MACHINE_*, LAPI_BOUNCER_KEY and METRICS_URLS can also be changed in Settings → CrowdSec connection.
+      # LAPI_URL, MACHINE_*, LAPI_BOUNCER_KEY, CROWDSEC_CONTAINER, DDNS_INTERVAL, STATS_DAYS and METRICS_URLS
+      # can also be changed in Settings → CrowdSec connection (values saved there take priority).
       LAPI_URL: "http://192.168.0.X:8080"             # CrowdSec LAPI
       MACHINE_ID: "webui"
       MACHINE_PASSWORD: "change-me"                   # cscli machines add webui -p '<random password>'

@@ -384,12 +384,17 @@
       </div>
       <div class="c w" id="connCard">
           <h3><span data-ico="server"></span> Connexion à CrowdSec</h3>
-          <p class="help" style="margin:0 0 12px">Ces valeurs remplacent les variables d'environnement (LAPI_URL, MACHINE_ID, MACHINE_PASSWORD, LAPI_BOUNCER_KEY, METRICS_URLS) et s'appliquent sans redémarrage. La connexion est testée avant d'enregistrer.</p>
+          <p class="help" style="margin:0 0 12px">Ces valeurs remplacent les variables d'environnement (LAPI_URL, MACHINE_ID, MACHINE_PASSWORD, LAPI_BOUNCER_KEY, CROWDSEC_CONTAINER, DDNS_INTERVAL, STATS_DAYS, METRICS_URLS) et s'appliquent sans redémarrage. La connexion est testée avant d'enregistrer.</p>
           <div class="conn-grid">
             <div class="field"><label for="cnUrl">URL du LAPI</label><input id="cnUrl" type="url" spellcheck="false" placeholder="http://crowdsec:8080"><small class="cn-src" data-src="LAPI_URL"></small></div>
             <div class="field"><label for="cnId">Machine ID</label><input id="cnId" spellcheck="false" autocomplete="off" placeholder="webui"><small class="cn-src" data-src="MACHINE_ID"></small></div>
             <div class="field"><label for="cnPw">Mot de passe de la machine</label><input id="cnPw" type="password" autocomplete="new-password" spellcheck="false"><small class="cn-src" data-src="MACHINE_PASSWORD"></small></div>
             <div class="field"><label for="cnKey">Clé bouncer LAPI (dédoublonnage des blocklists)</label><input id="cnKey" type="password" autocomplete="off" spellcheck="false" placeholder="cscli bouncers add blocklist-import"><small class="cn-src" data-src="LAPI_BOUNCER_KEY"></small></div>
+          </div>
+          <div class="conn-grid" style="margin-top:12px">
+            <div class="field"><label for="cnCt">Conteneur CrowdSec (cscli, redémarrage)</label><input id="cnCt" spellcheck="false" autocomplete="off" placeholder="crowdsec"><small class="cn-src" data-src="CROWDSEC_CONTAINER"></small></div>
+            <div class="field"><label for="cnDd">Intervalle DDNS (secondes, 30 min.)</label><input id="cnDd" type="number" min="30" max="86400" step="1"><small class="cn-src" data-src="DDNS_INTERVAL"></small></div>
+            <div class="field"><label for="cnSd">Rétention de l'historique (jours)</label><input id="cnSd" type="number" min="1" max="3650" step="1"><small class="cn-src" data-src="STATS_DAYS"></small></div>
           </div>
           <div class="field" style="margin-top:14px"><span class="lbl">URLs de métriques Prometheus (un agent par ligne) <small class="cn-src" data-src="METRICS_URLS"></small></span><div id="cnMetrics" class="cn-metrics"></div><button class="xs" id="cnAddM" type="button">+ Ajouter une source</button></div>
           <div id="cnTest" class="cn-test"></div>
