@@ -276,7 +276,7 @@ All endpoints are under `/api` and require authentication: a session cookie (fro
 | DELETE ✎ | `/api/decision/:id` | Remove one decision. |
 | GET / DELETE ✎ | `/api/alert/:id` | Alert details, or delete the alert. |
 | GET | `/api/allowlists` | Lists, items and tracked DDNS domains. |
-| POST ✎ | `/api/allowlists/add` · `/remove` · `/create` | Manage allowlists. |
+| POST ✎ | `/api/allowlists/add` · `/remove` · `/create` · `/delete` | Manage allowlists (`/delete` removes a whole list and its DDNS tracking). |
 | GET | `/api/allowlists/check?ip=` | Check whether an IP is allowlisted. |
 | POST ✎ / DELETE ✎ | `/api/ddns/sync` · `/api/ddns?list=&domain=` | Resync, or stop tracking a domain. |
 | GET | `/api/history` | Daily statistics. |
