@@ -115,7 +115,8 @@ These pages run `cscli` inside the CrowdSec container, so they need the Docker s
 
 ### Automation
 
-- **Blocklist import:** 36 built-in public feeds (Spamhaus DROP IPv4 and IPv6, Firehol, IPsum, Blocklist.de, AbuseIPDB, Emerging Threats, C2 Intel Feeds, HaGeZi Threat Intelligence…) plus custom feeds. The large aggregated lists (Data-Shield, Avastel, HaGeZi TIF, Romain Marcoux) are off by default.
+- **Blocklist import:** 36 built-in public feeds (Spamhaus DROP IPv4 and IPv6, Firehol, IPsum, Blocklist.de, AbuseIPDB, Emerging Threats, C2 Intel Feeds, HaGeZi Threat Intelligence…) plus custom feeds.
+  - **Protection levels:** *Minimal* (6 feeds: known criminal networks, botnets and C2 servers, almost no false positives), *Standard* (22 feeds, recommended: adds active attackers reported by several sources), *Strong* (30 feeds: adds scanners, spam and recently reported IPs) and *Maximum* (all 36, including the very large aggregations, Firehol level3 and Tor exit nodes; asks for confirmation). Each level shows its feed count, an estimate of the IPs it imports and its false-positive risk; feeds can then be ticked or unticked one by one. The legacy presets (embedded, server, max) keep working.
   - Feeds are de-duplicated, allowlists are respected, overly broad ranges are refused, and a dry-run mode is available.
   - Live progress, plus per-feed status: last run, IPs read, new, skipped, pushed, full error message.
 - **Notifications:**
@@ -543,6 +544,7 @@ The container runs with `cap_drop: ALL`, so it can only write to a `./data` fold
 
 | Version | Highlights |
 |---|---|
+| 3.7 | Blocklist protection levels (Minimal, Standard, Strong, Maximum) |
 | 3.6 | *All* period, total banned IPs KPI, connection settings in the UI (LAPI, machine, bouncer key, container, DDNS interval, retention, metrics URLs), softer light theme, new Metrics page, allowlist deletion |
 | 3.5 | Long-term history (12 months), Sites page, CrowdSec CTI reputation, bouncer effectiveness, weekly reports |
 | 3.4 | More blocklist feeds, light-to-dark red map scale, per-server metrics, live map with real-time trail, `cscli` fallback for LAPI 403 |

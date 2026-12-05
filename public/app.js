@@ -1981,21 +1981,54 @@ function renderBL() {
   $('#blc').innerHTML = `<div class="card-head"><h3><span>${ICO.block}</span>${t('Import de blocklists')}</h3><span class="tx-muted" style="font-size:12.5px">${BL.feeds.length} ${t('flux')} · ${t('dédoublonnage, allowlists respectées')}</span></div>
     <fieldset class="w" style="border:0;padding:0;margin:0"><div class="toolbar">
       <label class="check"><input type="checkbox" id="ble" ${c.enabled ? 'checked' : ''}> ${t('Import automatique')}</label>
-      <div class="field"><label for="blp">${t('Preset')}</label><select id="blp">${['embedded', 'server', 'max'].map(x => `<option ${x === c.preset ? 'selected' : ''}>${x}</option>`).join('')}</select></div>
+      <select id="blp" class="sr-only" tabindex="-1" aria-hidden="true">${['low', 'standard', 'high', 'maximum', 'embedded', 'server', 'max'].map(x => `<option ${x === c.preset ? 'selected' : ''}>${x}</option>`).join('')}</select>
       <div class="field"><label for="bld">${t('Durée')}</label><input id="bld" value="${esc(c.duration)}" class="w-sm" list="durList"></div>
       <div class="field"><label for="bli">${t('Intervalle (min)')}</label><input id="bli" value="${c.interval}" class="w-sm" inputmode="numeric" type="number" min="5" max="1440"></div>
       <div class="field"><label for="blm">${t('Max IPs')}</label><input id="blm" value="${c.max}" class="w-sm" inputmode="numeric" type="number" min="0" title="${t('0 = illimité (embedded : 15000)')}"></div>
       <div class="field"><label for="bln">${t('Notif')}</label><select id="bln"><option value="">${t('aucune')}</option>${BL.channels.map(x => `<option value="${esc(x.id)}" ${x.id === c.channel ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></div>
     </div>
+    ${blLevels(BL)}
     <div class="toolbar"><button id="bls">${t('Enregistrer')}</button><button id="blr" class="on" ${BL.running ? 'disabled' : ''}>${t('Importer maintenant')}</button><button id="bly" ${BL.running ? 'disabled' : ''}>${t('Simulation')}</button><button id="blx" class="red ml-auto">${t('Purger les IPs importées')}</button></div></fieldset>
     ${p ? `<div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="${p.total}" aria-valuenow="${p.done}"><span style="width:${p.total ? p.done / p.total * 100 : 0}%"></span></div><div class="note">⏳ ${t('Import en cours…')} ${p.done}/${p.total} · ${fmt(p.pushed)} ${t('envoyées')}${p.current.length ? ' · ' + esc(p.current.join(', ')) : ''}</div>`
       : `<div class="note">${l ? `${t('Dernier')} : ${fd(l.at)}${l.dry ? ' (simulation)' : ''} - ${fmt(l.pushed)} ${t('envoyées')}, ${fmt(l.skipped)} ${t('ignorées')}, ${fmt(l.errors)} ${t('erreurs')}, ${Math.round(l.dur / 1000)} s` : t('Aucun import')} · ${fmt(BL.total)} ${t('IPs suivies')} · ${t('prochain')} : ${c.enabled && BL.next > 1 ? fd(BL.next) : '-'}${BL.bouncerKey ? '' : ` · <span class="tx-danger">${t('dédoublonnage LAPI inactif (LAPI_BOUNCER_KEY)')}</span>`}${errs}</div>`}`;
   renderBLFeeds();
   $('#bls').onclick = () => blo({ op: 'cfg', enabled: $('#ble').checked, preset: $('#blp').value, duration: $('#bld').value.trim(), interval: $('#bli').value, max: $('#blm').value, channel: $('#bln').value }, t('Enregistré'));
-  $('#blr').onclick = async () => { if (await confirmDlg({ title: t('Lancer l\'import maintenant ?'), target: [[t('Preset'), c.preset], [t('Durée'), c.duration], [t('Flux'), BL.feeds.filter(f => f.on).length + ' / ' + BL.feeds.length]], ok: t('Lancer') })) blo({ op: 'run' }, t('Import lancé')); };
+  $('#blr').onclick = async () => { if (await confirmDlg({ title: t('Lancer l\'import maintenant ?'), target: [[t('Niveau'), t(BL_LV[c.preset]?.[0] || c.preset)], [t('Durée'), c.duration], [t('Flux'), BL.feeds.filter(f => f.on).length + ' / ' + BL.feeds.length]], ok: t('Lancer') })) blo({ op: 'run' }, t('Import lancé')); };
   $('#bly').onclick = () => blo({ op: 'run', dry: true }, t('Import lancé'));
   $('#blx').onclick = async () => { if (await confirmDlg({ title: t('Supprimer toutes les décisions importées (origine blocklist-import) ?'), target: [[t('IPs suivies'), fmt(BL.total)]], ok: t('Purger'), danger: true })) blo({ op: 'purge' }, t('Action effectuée')); };
 }
+/* Niveaux de protection : [nom, description, risque de faux positifs (0-3)]. */
+const BL_LV = {
+  low: ['Minimal', 'Réseaux criminels connus, botnets et serveurs C2. Presque aucun faux positif : idéal pour commencer ou pour un petit serveur.', 0],
+  standard: ['Standard', 'Ajoute les attaquants actifs signalés par plusieurs sources (SSH, web, mail, force brute). Recommandé pour un serveur exposé.', 1],
+  high: ['Renforcé', 'Ajoute les scanners, le spam et les IPs signalées récemment. Plus de blocages, quelques faux positifs possibles.', 2],
+  maximum: ['Maximum', 'Toutes les listes, y compris les très grosses agrégations, Firehol level3 et les sorties Tor. Risque réel de bloquer des visiteurs légitimes.', 3],
+  embedded: ['Léger (ancien)', 'Ancien préréglage pour petites machines : 4 sources, 15 000 IPs max.', 0],
+  server: ['Serveur (ancien)', 'Ancien préréglage : presque tout sauf Firehol level3, VXVault et Tor.', 2],
+  max: ['Max (ancien)', 'Ancien préréglage : tout sauf les grosses agrégations.', 2],
+};
+const RISK = [['très faible', 'ok'], ['faible', 'ok'], ['moyen', 'warn'], ['élevé', 'err']];
+function blLevels(BL) {
+  const c = BL.cfg, L = new Map((BL.levels || []).map(x => [x.id, x]));
+  const card = id => {
+    const [name, desc, r] = BL_LV[id], x = L.get(id), on = c.preset === id;
+    return `<button type="button" class="bl-lv${on ? ' on' : ''}" data-bllv="${id}" aria-pressed="${on}"><span class="bl-lvh"><b>${t(name)}</b>${id === 'standard' ? `<span class="badge ok">${t('recommandé')}</span>` : ''}<span class="bl-dots" aria-hidden="true">${[0, 1, 2, 3].map(i => `<i class="${i <= r ? 'f' : ''}"></i>`).join('')}</span></span>
+      <span class="bl-lvd">${t(desc)}</span>
+      <span class="bl-lvf">${x ? `<span>${fmt(x.feeds)} ${t('flux')}</span>` : ''}${x?.est ? `<span>≈ ${fmt(x.est)} IPs${x.known < x.feeds ? '*' : ''}</span>` : ''}<span class="badge ${RISK[r][1]}">${t('faux positifs')} · ${t(RISK[r][0])}</span></span></button>`;
+  };
+  const legacy = ['embedded', 'server', 'max'].includes(c.preset);
+  return `<div class="bl-lvs-h"><b>${t('Niveau de protection')}</b>${BL.overrides ? `<span class="tx-muted">${fmt(BL.overrides)} ${t('flux modifiés à la main')}</span>` : ''}</div>
+    <div class="bl-lvs w">${['low', 'standard', 'high', 'maximum'].map(card).join('')}${legacy ? card(c.preset) : ''}</div>
+    <p class="help bl-note">${t('Choisir un niveau active ses flux ; tu peux ensuite cocher ou décocher des flux un par un. * estimation partielle : certains flux n\'ont pas encore été importés.')}</p>`;
+}
+document.addEventListener('click', async e => {
+  const b = e.target.closest('[data-bllv]'); if (!b || b.getAttribute('aria-pressed') === 'true') return;
+  const BL = LOADERS.bl.data, id = b.dataset.bllv;
+  if (id === 'maximum' && !await confirmDlg({ title: t('Passer au niveau Maximum ?'), body: esc(t('Ce niveau ajoute des listes très larges (centaines de milliers d\'IPs) et les sorties Tor : des visiteurs légitimes peuvent être bloqués, et les appels au LAPI ralentissent.')), ok: t('Confirmer'), danger: true })) return;
+  if (BL?.overrides && !await confirmDlg({ title: t('Changer de niveau ?'), body: esc(t('Tes choix manuels de flux seront remplacés par ceux du niveau.')), target: [[t('Niveau'), t(BL_LV[id][0])], [t('Flux modifiés à la main'), fmt(BL.overrides)]], ok: t('Confirmer') })) return;
+  $('#blp').value = id;
+  blo({ op: 'cfg', enabled: $('#ble').checked, preset: id, duration: $('#bld').value.trim(), interval: $('#bli').value, max: $('#blm').value, channel: $('#bln').value }, t('Niveau appliqué') + ' : ' + t(BL_LV[id][0]));
+});
 function renderBLFeeds() {
   const BL = LOADERS.bl.data; if (!BL) return;
   const q = $('#blq').value.trim().toLowerCase(), st = $('#blqs').value;

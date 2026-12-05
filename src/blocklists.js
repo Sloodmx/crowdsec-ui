@@ -30,10 +30,20 @@ const FEEDS = [['IPsum', GH + 'stamparm/ipsum/master/levels/3.txt', 'ipsum'], ['
   ['HaGeZi Threat Intelligence IPs', GH + 'hagezi/dns-blocklists/main/ips/tif.txt', 'hagezi_tif'],
   ['Romain Marcoux malicious IPs', GH + 'romainmarcoux/malicious-ip/main/full-40k.txt', 'romainmarcoux']];
 const EMB = ['spamhaus', 'abuse_ch', 'emerging_threats', 'ipsum'], SRVOFF = ['firehol_level3', 'vxvault', 'tor'], OPT = ['data_shield', 'avastel', 'hagezi_tif', 'romainmarcoux'];
-const PRESETS = ['embedded', 'server', 'max'];
+/*
+ * Niveaux de protection (v3.7) : chaque niveau active un ensemble de flux, du plus sûr (presque aucun faux
+ * positif) au plus agressif. Les anciens préréglages (embedded / server / max) restent acceptés.
+ */
+const L_LOW = ['Spamhaus DROP', 'Spamhaus DROP IPv6', 'Firehol level1', 'Feodo Tracker', 'C2 Intel Feeds (Cobalt Strike)', 'Emerging Threats'];
+const L_STD = [...L_LOW, 'IPsum', 'Blocklist.de all', 'Blocklist.de SSH', 'Blocklist.de Apache', 'Blocklist.de mail', 'Blocklist.de strong IPs', 'Blocklist.de brute-force logins',
+  'Firehol level2', 'CI Army', 'DShield', 'GreenSnow', 'Binary Defense', 'Bruteforce Blocker', 'Botvrij', 'Cybercrime Tracker', 'Sentinel'];
+const L_HIGH = [...L_STD, 'AbuseIPDB', 'Shodan scanners', 'Maltrail scanners', 'StopForumSpam', 'DShield Top Attackers', 'IPsum level4', 'Blocklist.de bots', 'VXVault'];
+const LEVELS = { low: L_LOW, standard: L_STD, high: L_HIGH, maximum: FEEDS.map(f => f[0]) };
+const LEVEL_IDS = Object.fromEntries(Object.entries(LEVELS).map(([k, names]) => [k, new Set(names.map(n => n.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')))]));
+const PRESETS = [...Object.keys(LEVELS), 'embedded', 'server', 'max'];
 const defOn = (k, p) => OPT.includes(k) ? false : p === 'embedded' ? EMB.includes(k) : p === 'server' ? !SRVOFF.includes(k) : true;
 
-let bl = { enabled: false, preset: 'server', duration: '24h', interval: 60, max: 0, batch: 1000, channel: '', over: {}, custom: [], last: null, next: 0, fs: {}, ...store.load(BLF, {}) };
+let bl = { enabled: false, preset: 'standard', duration: '24h', interval: 60, max: 0, batch: 1000, channel: '', over: {}, custom: [], last: null, next: 0, fs: {}, ...store.load(BLF, {}) };
 if (!bl.fs || typeof bl.fs !== 'object') bl.fs = {};
 let imp = store.load(BLS, {});
 let running = false;
@@ -45,7 +55,7 @@ const allFeeds = () => [
   ...FEEDS.map(([name, url, key, o]) => ({ id: slug(name), name, url, key, o: o || {} })),
   ...bl.custom.map(c => ({ id: 'c-' + c.id, name: c.name, url: c.url, key: 'custom', custom: 1, o: { c: c.c || '#', f: c.f } })),
 ];
-const feedOn = f => f.id in bl.over ? bl.over[f.id] : f.key === 'custom' ? true : defOn(f.key, bl.preset);
+const feedOn = f => f.id in bl.over ? bl.over[f.id] : f.key === 'custom' ? true : LEVEL_IDS[bl.preset] ? LEVEL_IDS[bl.preset].has(f.id) : defOn(f.key, bl.preset);
 
 function valid(v) {
   const [a, m] = v.split('/'), t = net.isIP(a);
@@ -173,6 +183,9 @@ function view() {
     feeds: allFeeds().map(f => ({ id: f.id, name: f.name, url: f.url, custom: !!f.custom, on: feedOn(f), last: bl.fs[f.id] || bl.last?.feeds?.[f.id] || null })),
     last: bl.last && { at: bl.last.at, dry: bl.last.dry, pushed: bl.last.pushed, errors: bl.last.errors, skipped: bl.last.skipped, dur: bl.last.dur, exErr: bl.last.exErr },
     running, progress, total: Object.keys(imp).length, next: bl.next, bouncerKey: !!C.LAPI_BOUNCER_KEY,
+    // Par niveau : nombre de flux et estimation des IPs (somme des IPs lues au dernier import de chaque flux, doublons compris).
+    levels: Object.entries(LEVEL_IDS).map(([id, ids]) => { let est = 0, known = 0; for (const x of ids) { const s = bl.fs[x]; if (s?.n) { est += s.n; known++; } } return { id, feeds: ids.size, est, known }; }),
+    overrides: Object.keys(bl.over).length,
   };
 }
 
