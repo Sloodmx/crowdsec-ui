@@ -7,7 +7,7 @@ services:
       - "3000:3000"
     volumes:
       - ./data:/data                                  # persistent state (stats, DDNS, notifications, blocklists)
-      - /var/run/docker.sock:/var/run/docker.sock     # required to edit allowlists (cscli)
+      - /var/run/docker.sock:/var/run/docker.sock     # cscli: allowlists, Security Engines, Hub, restart, 403 fallback
     # Hardening: read-only root filesystem, no privilege escalation, no Linux capabilities.
     read_only: true
     security_opt:
@@ -15,6 +15,7 @@ services:
     cap_drop:
       - ALL
     environment:
+      # LAPI_URL, MACHINE_*, LAPI_BOUNCER_KEY and METRICS_URLS can also be changed in Settings → CrowdSec connection.
       LAPI_URL: "http://192.168.0.X:8080"             # CrowdSec LAPI
       MACHINE_ID: "webui"
       MACHINE_PASSWORD: "change-me"                   # cscli machines add webui -p '<random password>'
@@ -25,7 +26,9 @@ services:
       READ_ONLY: "false"                              # true = no changes possible
       # READONLY_USER: "viewer"                       # optional read-only account (with READONLY_PASS)
       # READONLY_PASS: "change-me"
-      STATS_DAYS: "90"                                # history retention (days)
+      STATS_DAYS: "365"                               # long-term history retention (days)
+      # TZ: "America/Toronto"                         # server time zone (weekly report schedule)
+      # CTI_API_KEY: ""                               # optional: CrowdSec CTI key (can also be set in Settings)
       AUDIT_FILE: "/data/audit.log"                   # audit log of every change (ban, unban, allowlist…)
       DDNS_INTERVAL: "300"                            # seconds between DNS re-resolutions
       METRICS_URLS: "Pi5=http://192.168.0.X:6060/metrics;TrueNAS=http://192.168.0.Y:6060/metrics;Oracle VPS=http://10.0.0.Z:6060/metrics"
