@@ -108,6 +108,18 @@ function create({ name, description }) {
   return withLock(LOCK, () => docker.cscli(['allowlists', 'create', name, '-d', cliText(description, 120) || 'créée via web-ui']));
 }
 
+/** Supprime une allowlist entière (cscli allowlists delete) et arrête le suivi DDNS qui l'alimentait. */
+function deleteList({ name }) {
+  if (!NAME.test(name || '')) throw bad('Nom invalide');
+  return withLock(LOCK, async () => {
+    await docker.cscli(['allowlists', 'delete', name]);
+    const before = DDNS.length;
+    for (let i = DDNS.length - 1; i >= 0; i--) if (DDNS[i].list === name) DDNS.splice(i, 1);   // sinon la synchro DDNS recréerait la liste
+    if (DDNS.length !== before) await saveD();
+    return { ok: 1, ddnsRemoved: before - DDNS.length };
+  });
+}
+
 function ddnsDelete(list, domain) {
   return withLock(LOCK, async () => {
     const i = DDNS.findIndex(e => e.list === list && e.domain === domain);
@@ -124,4 +136,4 @@ function start() {
   setTimeout(() => syncAll().catch(e => console.error('ddns:', e.message)), 5000);
 }
 
-module.exports = { getAL, add, remove, create, ddnsDelete, syncAll, start, health, check: q => lapi('/v1/allowlists/check/' + encodeURIComponent(q)) };
+module.exports = { getAL, add, remove, create, deleteList, ddnsDelete, syncAll, start, health, check: q => lapi('/v1/allowlists/check/' + encodeURIComponent(q)) };

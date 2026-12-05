@@ -38,7 +38,7 @@ try {
 } catch (e) { console.error('public/ introuvable :', e.message); }
 /* Version + anti-cache : index.html référence app.js?v=<empreinte>, donc tout nouveau déploiement
    force le navigateur à recharger les scripts et la feuille de style. */
-const VERSION = '3.6.1';
+const VERSION = '3.6.2';
 /* Pour index.html et login.html : références vers les ressources avec empreinte (?v=…) + version. */
 for (const page of ['/index.html', '/login.html']) {
   const idx = STATIC.get(page);
@@ -195,6 +195,7 @@ const routes = [
   ['POST', '/api/allowlists/add', async c => { const b = await c.body(); const r = await allowlists.add(b); c.audit({ list: b.list, value: b.value }); return r; }, true],
   ['POST', '/api/allowlists/remove', async c => { const b = await c.body(); await allowlists.remove(b); c.audit({ list: b.list, value: b.value }); return { ok: 1 }; }, true],
   ['POST', '/api/allowlists/create', async c => { const b = await c.body(); await allowlists.create(b); c.audit({ name: b.name }); return { ok: 1 }; }, true],
+  ['POST', '/api/allowlists/delete', async c => { const b = await c.body(); const r = await allowlists.deleteList(b); c.audit({ name: b.name, ddnsRemoved: r.ddnsRemoved }); return r; }, true],
   ['GET', '/api/allowlists/check', async c => { const ip = c.q.get('ip'); if (!isIpOrCidr(ip || '')) throw bad('IP invalide'); return await allowlists.check(ip) || {}; }],
   ['POST', '/api/ddns/sync', async () => { await allowlists.syncAll(); return { ok: 1 }; }, true],
   ['DELETE', '/api/ddns', async c => { const l = c.q.get('list'), d = c.q.get('domain'); await allowlists.ddnsDelete(l, d); c.audit({ list: l, domain: d }); return { ok: 1 }; }, true],

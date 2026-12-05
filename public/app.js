@@ -1701,7 +1701,7 @@ LOADERS.al = { ttl: 30000, fetch: () => api('GET', '/api/allowlists'), skeleton(
   const AL = this.data, sv = $('#als').value;
   $('#als').innerHTML = AL.lists.map(l => `<option>${esc(l.name)}</option>`).join('') || '<option>home-ddns</option>';
   if (sv) $('#als').value = sv;
-  $('#alc').innerHTML = (AL.docker ? '' : `<div class="alert-warn">${t('Socket Docker introuvable : lecture seule (voir docker-compose.yml).')}</div>`) + AL.lists.map(l => `<div class="c"><h3>${esc(l.name)} <span class="tx-muted" style="font-weight:400">${esc(l.description)}</span> <span class="badge ok">${l.items.length}</span></h3>
+  $('#alc').innerHTML = (AL.docker ? '' : `<div class="alert-warn">${t('Socket Docker introuvable : lecture seule (voir docker-compose.yml).')}</div>`) + AL.lists.map(l => `<div class="c"><h3 class="al-h">${esc(l.name)} <span class="tx-muted" style="font-weight:400">${esc(l.description)}</span> <span class="badge ok">${l.items.length}</span><button class="red xs w ml-auto" data-aldel="${esc(l.name)}" data-n="${l.items.length}">${ICO.trash} ${t('Supprimer la liste')}</button></h3>
     <div class="tw"><table><tr><th>${t('Valeur')}</th><th>${t('Description')}</th><th>${t('Expire')}</th><th>${t('Ajouté')}</th><th></th></tr>${l.items.map(i => `<tr><td><code>${esc(i.value)}</code></td><td>${esc(i.description || '-')}</td><td>${i.expiration && !String(i.expiration).startsWith('0001') ? fd(i.expiration) : t('Jamais')}</td><td>${fd(i.created_at)}</td><td class="n"><button class="red xs w" data-alrm="${esc(l.name)}|${esc(i.value)}">${t('Retirer')}</button></td></tr>`).join('') || `<tr class="empty-row"><td colspan="5">${t('Aucune donnée')}</td></tr>`}</table></div></div>`).join('');
   $('#ddt').innerHTML = `<tr><th>${t('Domaine')}</th><th>${t('Liste')}</th><th>${t('IPs actuelles')}</th><th>${t('Dernière vérif.')}</th><th>${t('État')}</th><th></th></tr>` + (AL.ddns.map(e => `<tr><td>${esc(e.domain)}</td><td>${esc(e.list)}</td><td class="ip">${esc((e.ips || []).join(', '))}</td><td>${fd(e.checked)}</td><td>${okBadge(tr(e.error))}</td><td class="n"><button class="red xs w" data-ddel="${esc(e.list)}|${esc(e.domain)}">${t('Supprimer')}</button></td></tr>`).join('') || `<tr class="empty-row"><td colspan="6">${t('Aucune donnée')}</td></tr>`);
 } };
@@ -1718,6 +1718,13 @@ $('#alk').addEventListener('keydown', e => { if (e.key === 'Enter') $('#alkb').c
 document.addEventListener('click', async e => {
   const rm = e.target.closest('[data-alrm]');
   if (rm) { const [l, v] = rm.dataset.alrm.split('|'); if (await confirmDlg({ title: t('Retirer de l\'allowlist ?'), target: [[t('Liste'), l], [t('Valeur'), v]], ok: t('Retirer'), danger: true })) alAct(() => api('POST', '/api/allowlists/remove', { list: l, value: v })); return; }
+  const ad = e.target.closest('[data-aldel]');
+  if (ad) {
+    const name = ad.dataset.aldel, dd2 = (LOADERS.al.data?.ddns || []).filter(x => x.list === name);
+    if (await confirmDlg({ title: t('Supprimer cette allowlist ?'), body: esc(t('La liste et toutes ses entrées sont supprimées de CrowdSec : ces IP pourront de nouveau être bannies.')) + (dd2.length ? '<br>' + esc(t('Le suivi DDNS de cette liste est aussi arrêté :')) + ' <b>' + dd2.map(x => esc(x.domain)).join(', ') + '</b>' : ''), target: [[t('Liste'), name], [t('Entrées'), ad.dataset.n]], ok: t('Supprimer la liste'), danger: true }))
+      alAct(() => api('POST', '/api/allowlists/delete', { name }));
+    return;
+  }
   const dd = e.target.closest('[data-ddel]');
   if (dd) { const [l, d] = dd.dataset.ddel.split('|'); if (await confirmDlg({ title: t('Arrêter le suivi DDNS ?'), target: [[t('Domaine'), d], [t('Liste'), l]], ok: t('Supprimer'), danger: true })) alAct(() => api('DELETE', '/api/ddns?list=' + encodeURIComponent(l) + '&domain=' + encodeURIComponent(d))); }
 });

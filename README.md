@@ -65,7 +65,7 @@ These pages need the Docker socket: they run `cscli` inside the CrowdSec contain
 - **IP details:** active decisions covering the IP, recent alerts, country, AS and range, plus a copy button that also works over plain HTTP.
 - **CrowdSec CTI reputation:** with a free CTI API key (set `CTI_API_KEY` or paste it in *Settings*), the IP sheet shows the reputation (malicious, suspicious, known, safe), confidence, background noise score, behaviors, known attacks, classifications and false positives, CVEs, targeted countries, first and last seen, and the aggressiveness / threat / trust / anomaly scores. Lookups are made on demand only (one token each), cached for 7 days and counted against a monthly budget (120 by default, the Community key quota); read-only users only see cached results.
 - **One-click unban** and allowlist removal, always behind a confirmation dialog that shows the exact target.
-- **Allowlists:** create lists, add or remove IPs and CIDR ranges with an optional expiry, and check whether an IP is allowlisted. Adding an IP also lifts its existing bans.
+- **Allowlists:** create or delete lists, add or remove IPs and CIDR ranges with an optional expiry, and check whether an IP is allowlisted. Deleting a list also stops the DDNS tracking that fed it. Adding an IP also lifts its existing bans.
 - **Dynamic DNS:** add a domain name; its A and AAAA records are re-resolved on a schedule and the allowlist is kept in sync.
 
 ### Automation
@@ -276,7 +276,7 @@ All endpoints are under `/api` and require authentication: a session cookie (fro
 | DELETE ✎ | `/api/decision/:id` | Remove one decision. |
 | GET / DELETE ✎ | `/api/alert/:id` | Alert details, or delete the alert. |
 | GET | `/api/allowlists` | Lists, items and tracked DDNS domains. |
-| POST ✎ | `/api/allowlists/add` · `/remove` · `/create` | Manage allowlists. |
+| POST ✎ | `/api/allowlists/add` · `/remove` · `/create` · `/delete` | Manage allowlists (`/delete` removes a whole list and its DDNS tracking). |
 | GET | `/api/allowlists/check?ip=` | Check whether an IP is allowlisted. |
 | POST ✎ / DELETE ✎ | `/api/ddns/sync` · `/api/ddns?list=&domain=` | Resync, or stop tracking a domain. |
 | GET | `/api/history` | Daily statistics. |
