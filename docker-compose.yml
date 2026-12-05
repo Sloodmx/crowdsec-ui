@@ -30,6 +30,7 @@ services:
       STATS_DAYS: "365"                               # long-term history retention (days)
       # TZ: "America/Toronto"                         # server time zone (weekly report schedule)
       # CTI_API_KEY: ""                               # optional: CrowdSec CTI key (can also be set in Settings)
+      # ABUSEIPDB_API_KEY: ""                         # optional: AbuseIPDB direct API key (can also be set in Blocklists)
       AUDIT_FILE: "/data/audit.log"                   # audit log of every change (ban, unban, allowlist…)
       DDNS_INTERVAL: "300"                            # seconds between DNS re-resolutions
       METRICS_URLS: "Pi5=http://192.168.0.X:6060/metrics;TrueNAS=http://192.168.0.Y:6060/metrics;Oracle VPS=http://10.0.0.Z:6060/metrics"

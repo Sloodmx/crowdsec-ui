@@ -64,6 +64,10 @@ const C = {
   CTI_CACHE_DAYS: num(env.CTI_CACHE_DAYS, 7, 1, 365),
   CTI_URL: env.CTI_URL || 'https://cti.api.crowdsec.net/v2/smoke/',
 
+  // v3.8 : AbuseIPDB en API directe (clé gratuite : 5 téléchargements de la liste noire par jour)
+  ABUSEIPDB_API_KEY: (env.ABUSEIPDB_API_KEY || (() => { try { return env.ABUSEIPDB_API_KEY_FILE ? fs.readFileSync(env.ABUSEIPDB_API_KEY_FILE, 'utf8') : ''; } catch { return ''; } })()).trim(),
+  ABUSEIPDB_URL: env.ABUSEIPDB_URL || 'https://api.abuseipdb.com/api/v2/blacklist',
+
   PUBLIC_DIR: path.join(__dirname, '..', 'public'),
 };
 for (const k of CONN_KEYS) Object.defineProperty(C, k, { get: () => connGet(k), enumerable: true });
