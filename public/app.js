@@ -1972,7 +1972,7 @@ document.addEventListener('click', async e => {
    BLOCKLISTS
    ===================================================================== */
 let blT = null;
-LOADERS.bl = { ttl: 5000, fetch: () => api('GET', '/api/blocklists'), render() { renderBL(); clearTimeout(blT); if (this.data.running && tab === 'bl') blT = setTimeout(() => ensure('bl', true), 2500); } };
+LOADERS.bl = { ttl: 5000, fetch: () => api('GET', '/api/blocklists'), render() { renderBL(); clearTimeout(blT); if ((this.data.running || this.data.estRunning) && tab === 'bl') blT = setTimeout(() => ensure('bl', true), 2500); } };
 const blo = async (b, okMsg) => { try { await api('POST', '/api/blocklists', b); if (okMsg) toast(okMsg); ensure('bl', true); return true; } catch (e) { fail(e); return false; } };
 function renderBL() {
   const BL = LOADERS.bl.data; if (!BL) return;
@@ -1990,18 +1990,44 @@ function renderBL() {
     ${blLevels(BL)}
     <div class="toolbar"><button id="bls">${t('Enregistrer')}</button><button id="blr" class="on" ${BL.running ? 'disabled' : ''}>${t('Importer maintenant')}</button><button id="bly" ${BL.running ? 'disabled' : ''}>${t('Simulation')}</button><button id="blx" class="red ml-auto">${t('Purger les IPs importées')}</button></div></fieldset>
     ${p ? `<div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="${p.total}" aria-valuenow="${p.done}"><span style="width:${p.total ? p.done / p.total * 100 : 0}%"></span></div><div class="note">⏳ ${t('Import en cours…')} ${p.done}/${p.total} · ${fmt(p.pushed)} ${t('envoyées')}${p.current.length ? ' · ' + esc(p.current.join(', ')) : ''}</div>`
-      : `<div class="note">${l ? `${t('Dernier')} : ${fd(l.at)}${l.dry ? ' (simulation)' : ''} - ${fmt(l.pushed)} ${t('envoyées')}, ${fmt(l.skipped)} ${t('ignorées')}, ${fmt(l.errors)} ${t('erreurs')}, ${Math.round(l.dur / 1000)} s` : t('Aucun import')} · ${fmt(BL.total)} ${t('IPs suivies')} · ${t('prochain')} : ${c.enabled && BL.next > 1 ? fd(BL.next) : '-'}${BL.bouncerKey ? '' : ` · <span class="tx-danger">${t('dédoublonnage LAPI inactif (LAPI_BOUNCER_KEY)')}</span>`}${errs}</div>`}`;
+      : `<div class="note">${l ? `${t('Dernier')} : ${fd(l.at)}${l.dry ? ' (simulation)' : ''} - ${l.uniq != null ? `${fmt(l.uniq)} ${t('IPs uniques')}, ` : ''}${fmt(l.pushed)} ${t('envoyées')}, ${fmt(l.skipped)} ${t('ignorées')}, ${fmt(l.errors)} ${t('erreurs')}, ${Math.round(l.dur / 1000)} s` : t('Aucun import')} · ${fmt(BL.total)} ${t('IPs suivies')} · ${t('prochain')} : ${c.enabled && BL.next > 1 ? fd(BL.next) : '-'}${BL.bouncerKey ? '' : ` · <span class="tx-danger">${t('dédoublonnage LAPI inactif (LAPI_BOUNCER_KEY)')}</span>`}${errs}</div>`}
+    ${blAipdb(BL)}`;
   renderBLFeeds();
+  blAipdbBind(BL);
   $('#bls').onclick = () => blo({ op: 'cfg', enabled: $('#ble').checked, preset: $('#blp').value, duration: $('#bld').value.trim(), interval: $('#bli').value, max: $('#blm').value, channel: $('#bln').value }, t('Enregistré'));
   $('#blr').onclick = async () => { if (await confirmDlg({ title: t('Lancer l\'import maintenant ?'), target: [[t('Niveau'), t(BL_LV[c.preset]?.[0] || c.preset)], [t('Durée'), c.duration], [t('Flux'), BL.feeds.filter(f => f.on).length + ' / ' + BL.feeds.length]], ok: t('Lancer') })) blo({ op: 'run' }, t('Import lancé')); };
   $('#bly').onclick = () => blo({ op: 'run', dry: true }, t('Import lancé'));
   $('#blx').onclick = async () => { if (await confirmDlg({ title: t('Supprimer toutes les décisions importées (origine blocklist-import) ?'), target: [[t('IPs suivies'), fmt(BL.total)]], ok: t('Purger'), danger: true })) blo({ op: 'purge' }, t('Action effectuée')); };
 }
+/* AbuseIPDB en API directe : clé du compte, confiance minimale, limite, fréquence de téléchargement. */
+function blAipdb(BL) {
+  const a = BL.aipdb; if (!a) return '';
+  const st = a.configured ? `${a.at ? `${fmt(a.n)} IPs · ${t('téléchargée')} ${fd(a.at)}` : t('pas encore téléchargée')} · ${t('appels aujourd\'hui')} : ${a.calls}${a.err ? ` · <span class="tx-danger">${esc(tr(a.err))}</span>` : ''}` : t('Aucune clé configurée.');
+  return `<details class="bl-aip w"><summary><b>AbuseIPDB · ${t('API directe')}</b> ${a.configured ? `<span class="badge ok">${t('active')}</span>` : `<span class="badge">${t('optionnel')}</span>`}</summary>
+    <p class="help">${t('Liste noire officielle d\'AbuseIPDB, plus fraîche et filtrée par score de confiance (le flux « AbuseIPDB » public est un miroir). Clé gratuite sur abuseipdb.com → Account → API. Le plan gratuit permet 5 téléchargements par jour et 10 000 IPs : la liste est gardée en cache entre deux imports. Une fois la clé ajoutée, le flux « AbuseIPDB (API directe) » est actif à tous les niveaux.')}</p>
+    <div class="toolbar">
+      <div class="field"><label for="aipk">${t('Clé API')}</label><input id="aipk" type="password" autocomplete="off" class="aip-key" ${a.fromEnv ? `disabled placeholder="${esc(t('Définie par ABUSEIPDB_API_KEY'))}"` : `placeholder="${a.configured ? '********' : t('clé AbuseIPDB')}"`}></div>
+      <div class="field"><label for="aipc">${t('Confiance min. (%)')}</label><input id="aipc" type="number" min="25" max="100" class="w-sm" value="${a.conf}"></div>
+      <div class="field"><label for="aipl">${t('Limite d\'IPs')}</label><input id="aipl" type="number" min="100" max="500000" class="w-sm" value="${a.limit}" title="${esc(t('Plan gratuit : 10 000 max'))}"></div>
+      <div class="field"><label for="aipe">${t('Télécharger toutes les (h)')}</label><input id="aipe" type="number" min="1" max="168" class="w-sm" value="${a.every}" title="${esc(t('6 h = 4 appels par jour (plan gratuit : 5)'))}"></div>
+      <button id="aips">${t('Enregistrer')}</button>${a.configured && !a.fromEnv ? `<button id="aipx" class="red">${t('Retirer la clé')}</button>` : ''}
+    </div>
+    <div class="note">${st}</div></details>`;
+}
+function blAipdbBind(BL) {
+  const s = $('#aips'); if (!s) return;
+  if (blAipOpen || BL.aipdb?.err) $('.bl-aip').open = true;
+  $('.bl-aip').ontoggle = e => { blAipOpen = e.target.open; };
+  s.onclick = () => blo({ op: 'aipdb', key: $('#aipk').value, conf: $('#aipc').value, limit: $('#aipl').value, every: $('#aipe').value }, t('Enregistré'));
+  const x = $('#aipx'); if (x) x.onclick = async () => { if (await confirmDlg({ title: t('Retirer la clé AbuseIPDB ?'), body: esc(t('Le flux « AbuseIPDB (API directe) » disparaît ; les IPs déjà importées restent bannies jusqu\'à leur expiration.')), ok: t('Retirer'), danger: true })) blo({ op: 'aipdb', clear: true }, t('Action effectuée')); };
+  const e = $('#blest'); if (e) e.onclick = () => blo({ op: 'estimate' }, t('Estimation lancée'));
+}
+let blAipOpen = false;
 /* Niveaux de protection : [nom, description, risque de faux positifs (0-3)]. */
 const BL_LV = {
   low: ['Minimal', 'Réseaux criminels connus, botnets et serveurs C2. Presque aucun faux positif : idéal pour commencer ou pour un petit serveur.', 0],
   standard: ['Standard', 'Ajoute les attaquants actifs signalés par plusieurs sources (SSH, web, mail, force brute). Recommandé pour un serveur exposé.', 1],
-  high: ['Renforcé', 'Ajoute les scanners, le spam et les IPs signalées récemment. Plus de blocages, quelques faux positifs possibles.', 2],
+  high: ['Renforcé', 'Ajoute AbuseIPDB, les scanners (Shodan, Censys…), le spam et HaGeZi Threat Intelligence. Plus de blocages, quelques faux positifs possibles.', 2],
   maximum: ['Maximum', 'Toutes les listes, y compris les très grosses agrégations, Firehol level3 et les sorties Tor. Risque réel de bloquer des visiteurs légitimes.', 3],
   embedded: ['Léger (ancien)', 'Ancien préréglage pour petites machines : 4 sources, 15 000 IPs max.', 0],
   server: ['Serveur (ancien)', 'Ancien préréglage : presque tout sauf Firehol level3, VXVault et Tor.', 2],
@@ -2014,12 +2040,12 @@ function blLevels(BL) {
     const [name, desc, r] = BL_LV[id], x = L.get(id), on = c.preset === id;
     return `<button type="button" class="bl-lv${on ? ' on' : ''}" data-bllv="${id}" aria-pressed="${on}"><span class="bl-lvh"><b>${t(name)}</b>${id === 'standard' ? `<span class="badge ok">${t('recommandé')}</span>` : ''}<span class="bl-dots" aria-hidden="true">${[0, 1, 2, 3].map(i => `<i class="${i <= r ? 'f' : ''}"></i>`).join('')}</span></span>
       <span class="bl-lvd">${t(desc)}</span>
-      <span class="bl-lvf">${x ? `<span>${fmt(x.feeds)} ${t('flux')}</span>` : ''}${x?.est ? `<span>≈ ${fmt(x.est)} IPs${x.known < x.feeds ? '*' : ''}</span>` : ''}<span class="badge ${RISK[r][1]}">${t('faux positifs')} · ${t(RISK[r][0])}</span></span></button>`;
+      <span class="bl-lvf">${x ? `<span>${fmt(x.feeds)} ${t('flux')}</span>` : ''}${x?.est ? `<span title="${esc(t('IPs uniques une fois les doublons entre listes retirés'))}">≈ ${fmt(x.est)} ${t('IPs uniques')}${x.known < x.estFeeds ? '*' : ''}</span>` : BL.estRunning ? `<span class="tx-muted">${t('calcul…')}</span>` : ''}${x?.fresh != null ? `<span class="tx-muted" title="${esc(t('Pas déjà bannies par CrowdSec : ce que l\'import enverrait vraiment'))}">${fmt(x.fresh)} ${t('nouvelles')}</span>` : ''}<span class="badge ${RISK[r][1]}">${t('faux positifs')} · ${t(RISK[r][0])}</span></span></button>`;
   };
   const legacy = ['embedded', 'server', 'max'].includes(c.preset);
-  return `<div class="bl-lvs-h"><b>${t('Niveau de protection')}</b>${BL.overrides ? `<span class="tx-muted">${fmt(BL.overrides)} ${t('flux modifiés à la main')}</span>` : ''}</div>
+  return `<div class="bl-lvs-h"><b>${t('Niveau de protection')}</b>${BL.overrides ? `<span class="tx-muted">${fmt(BL.overrides)} ${t('flux modifiés à la main')}</span>` : ''}<span class="tx-muted ml-auto">${BL.estAt ? `${t('Estimation')} : ${fd(BL.estAt)}` : ''}</span><button type="button" class="xs" id="blest" ${BL.estRunning || BL.running ? 'disabled' : ''}>${BL.estRunning ? t('calcul…') : t('Recalculer')}</button></div>
     <div class="bl-lvs w">${['low', 'standard', 'high', 'maximum'].map(card).join('')}${legacy ? card(c.preset) : ''}</div>
-    <p class="help bl-note">${t('Choisir un niveau active ses flux ; tu peux ensuite cocher ou décocher des flux un par un. * estimation partielle : certains flux n\'ont pas encore été importés.')}</p>`;
+    <p class="help bl-note">${t('Choisir un niveau active ses flux ; tu peux ensuite cocher ou décocher des flux un par un. Les IPs sont comptées une seule fois même si plusieurs listes les contiennent ; « nouvelles » = pas déjà bannies par CrowdSec (clé bouncer requise). * certains flux n\'ont pas pu être téléchargés.')}</p>`;
 }
 document.addEventListener('click', async e => {
   const b = e.target.closest('[data-bllv]'); if (!b || b.getAttribute('aria-pressed') === 'true') return;

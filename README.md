@@ -115,8 +115,9 @@ These pages run `cscli` inside the CrowdSec container, so they need the Docker s
 
 ### Automation
 
-- **Blocklist import:** 36 built-in public feeds (Spamhaus DROP IPv4 and IPv6, Firehol, IPsum, Blocklist.de, AbuseIPDB, Emerging Threats, C2 Intel Feeds, HaGeZi Threat Intelligence…) plus custom feeds.
-  - **Protection levels:** *Minimal* (6 feeds: known criminal networks, botnets and C2 servers, almost no false positives), *Standard* (22 feeds, recommended: adds active attackers reported by several sources), *Strong* (30 feeds: adds scanners, spam and recently reported IPs) and *Maximum* (all 36, including the very large aggregations, Firehol level3 and Tor exit nodes; asks for confirmation). Each level shows its feed count, an estimate of the IPs it imports and its false-positive risk; feeds can then be ticked or unticked one by one. The legacy presets (embedded, server, max) keep working.
+- **Blocklist import:** 37 built-in public feeds (Spamhaus DROP IPv4 and IPv6, Firehol, IPsum, Blocklist.de, AbuseIPDB, Emerging Threats, ThreatFox, C2 Intel Feeds, HaGeZi Threat Intelligence…) plus custom feeds and the optional AbuseIPDB direct API.
+  - **Protection levels:** *Minimal* (7 feeds: known criminal networks, botnets and C2 servers, almost no false positives), *Standard* (18 feeds, recommended: adds active attackers reported by several sources), *Strong* (24 feeds: adds AbuseIPDB, scanners, spam and HaGeZi Threat Intelligence) and *Maximum* (every feed, including the very large aggregations, Firehol level3 and Tor exit nodes; asks for confirmation). Feeds fully contained in another one (the Blocklist.de sub-lists, IPsum level4) and the stale Shodan list are left out of the levels but stay available. Each level shows its feed count, its false-positive risk and an estimate of its **unique** IPs (duplicates across lists removed) and of how many are not already banned by CrowdSec; the estimate downloads every list without importing anything, at most every 12 hours or on demand. Feeds can then be ticked or unticked one by one. The legacy presets (embedded, server, max) keep working.
+  - **AbuseIPDB direct API:** add a free AbuseIPDB key (in the Blocklists page or `ABUSEIPDB_API_KEY`) to import AbuseIPDB's official blacklist, filtered by minimum confidence (default 90 %) and limited to 10,000 IPs on the free plan. The list is cached and downloaded every 6 hours by default (the free plan allows 5 downloads per day); on error the previous list is reused.
   - Feeds are de-duplicated, allowlists are respected, overly broad ranges are refused, and a dry-run mode is available.
   - Live progress, plus per-feed status: last run, IPs read, new, skipped, pushed, full error message.
 - **Notifications:**
@@ -247,6 +248,7 @@ All settings are environment variables. Only the LAPI credentials are mandatory.
 | `AUDIT_FILE` | (none) | Path of the audit log, e.g. `/data/audit.log`. |
 | `STATS_DAYS` ⚙ | `365` | Days of daily statistics to keep (long-term history, site history, weekly reports). |
 | `CTI_API_KEY` | (none) | CrowdSec CTI API key (can also be set in *Settings*). |
+| `ABUSEIPDB_API_KEY` | (none) | AbuseIPDB key for the direct blacklist API (can also be set in *Blocklists*). `ABUSEIPDB_API_KEY_FILE` reads it from a file (Docker secrets). |
 | `CTI_MONTHLY_LIMIT` | `120` | Maximum CTI lookups per month (Community key quota). |
 | `CTI_CACHE_DAYS` | `7` | How long a CTI result is reused without a new lookup. |
 | `TZ` | (UTC) | Time zone of the server, used for the weekly report schedule. |
@@ -544,6 +546,7 @@ The container runs with `cap_drop: ALL`, so it can only write to a `./data` fold
 
 | Version | Highlights |
 |---|---|
+| 3.8 | Unique-IP estimate per level, revised levels, ThreatFox feed, AbuseIPDB direct API |
 | 3.7 | Blocklist protection levels (Minimal, Standard, Strong, Maximum) |
 | 3.6 | *All* period, total banned IPs KPI, connection settings in the UI (LAPI, machine, bouncer key, container, DDNS interval, retention, metrics URLs), softer light theme, new Metrics page, allowlist deletion |
 | 3.5 | Long-term history (12 months), Sites page, CrowdSec CTI reputation, bouncer effectiveness, weekly reports |
