@@ -22,7 +22,7 @@ function view() {
     lapiUrl: C.LAPI_URL, machineId: C.MACHINE_ID, hasPassword: !!C.MACHINE_PASSWORD, hasBouncerKey: !!C.LAPI_BOUNCER_KEY,
     metrics: parseMetrics(C.METRICS_URLS).map(m => ({ name: m.name, url: maskUrl(m.url) })),
     container: C.CROWDSEC_CONTAINER, ddnsInterval: C.DDNS_INTERVAL, statsDays: C.STATS_DAYS,
-    dbContainer: C.DB_CONTAINER, dbFlush: { ...dbflush.health, interval: C.DB_FLUSH_INTERVAL, graceHours: C.DB_FLUSH_GRACE_HOURS, keep: C.DB_FLUSH_KEEP_ORIGINS },
+    dbContainer: C.DB_CONTAINER, dbFlushInterval: C.DB_FLUSH_INTERVAL, dbFlush: { ...dbflush.health, interval: C.DB_FLUSH_INTERVAL, graceHours: C.DB_FLUSH_GRACE_HOURS, keep: C.DB_FLUSH_KEEP_ORIGINS },
     sources: Object.fromEntries(C.conn.KEYS.map(k => [k, src(k)])),
   };
 }
@@ -54,11 +54,11 @@ function normalize(b) {
     if (b.dbContainer === null) p.DB_CONTAINER = null;
     else { const v = String(b.dbContainer).trim(); if (v && !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(v)) throw bad('Nom de conteneur invalide'); p.DB_CONTAINER = v; }
   }
-  for (const [f, k] of [['ddnsInterval', 'DDNS_INTERVAL'], ['statsDays', 'STATS_DAYS']]) {
+  for (const [f, k] of [['ddnsInterval', 'DDNS_INTERVAL'], ['statsDays', 'STATS_DAYS'], ['dbFlushInterval', 'DB_FLUSH_INTERVAL']]) {
     if (b[f] === undefined) continue;
     if (b[f] === null) { p[k] = null; continue; }
     const [lo, hi] = C.conn.NUM[k], n = Number(b[f]);
-    if (!Number.isInteger(n) || n < lo || n > hi) throw bad(`${k === 'STATS_DAYS' ? 'Rétention' : 'Intervalle DDNS'} invalide (${lo} à ${hi})`);
+    if (!Number.isInteger(n) || n < lo || n > hi) throw bad(`${({ STATS_DAYS: 'Rétention', DDNS_INTERVAL: 'Intervalle DDNS', DB_FLUSH_INTERVAL: 'Intervalle de nettoyage' })[k]} invalide (${lo} à ${hi})`);
     p[k] = String(n);
   }
   if (b.metrics !== undefined) {

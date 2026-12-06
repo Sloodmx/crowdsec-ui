@@ -254,7 +254,7 @@ All settings are environment variables. Only the LAPI credentials are mandatory.
 | `TZ` | (UTC) | Time zone of the server, used for the weekly report schedule. |
 | `DDNS_INTERVAL` ⚙ | `300` | Seconds between DNS re-resolutions (minimum 30). |
 | `DB_CONTAINER` ⚙ | *(empty)* | CrowdSec PostgreSQL container name (can also be enabled / disabled in Settings → CrowdSec connection). Only useful if CrowdSec stores its data in an external PostgreSQL database, not with the default SQLite. When set, expired decisions are purged every `DB_FLUSH_INTERVAL` seconds (CrowdSec's `db_config.flush` only prunes alerts, so expired blocklist decisions pile up and slow down bouncers). Uses the Docker socket and the container's local trust, no password needed. |
-| `DB_FLUSH_INTERVAL` | `3600` | Seconds between purges (300 to 86400). |
+| `DB_FLUSH_INTERVAL` ⚙ | `3600` | Seconds between purges (300 to 86400). One hour is recommended: frequent enough to keep the table small, rare enough to cost nothing. |
 | `DB_FLUSH_GRACE_HOURS` | `1` | Only decisions expired for more than this many hours are removed. |
 | `DB_FLUSH_KEEP_ORIGINS` | `crowdsec,cscli` | Decision origins never purged (local detections and manual bans keep their full history). |
 | `MAP_SERVER_LAT` / `MAP_SERVER_LON` | auto | Force the server position on the map. |
