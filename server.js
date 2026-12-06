@@ -24,6 +24,7 @@ const sessions = require('./src/sessions');
 const cti = require('./src/cti');
 const conn = require('./src/conn');
 const report = require('./src/report');
+const dbflush = require('./src/dbflush');
 
 /* ---------- Fichiers statiques (liste blanche, chargés au démarrage) ---------- */
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.ico': 'image/x-icon', '.png': 'image/png' };
@@ -38,7 +39,7 @@ try {
 } catch (e) { console.error('public/ introuvable :', e.message); }
 /* Version + anti-cache : index.html référence app.js?v=<empreinte>, donc tout nouveau déploiement
    force le navigateur à recharger les scripts et la feuille de style. */
-const VERSION = '3.9.0';
+const VERSION = '3.10.0';
 /* Pour index.html et login.html : références vers les ressources avec empreinte (?v=…) + version. */
 for (const page of ['/index.html', '/login.html']) {
   const idx = STATIC.get(page);
@@ -177,6 +178,7 @@ async function health(ro) {
     stats: { ...stats.health },
     ddns: { ...allowlists.health },
     blocklists: { running: blocklists.isRunning(), last: bv ? bv.at : 0, errors: bv ? bv.errors : 0 },
+    dbflush: { ...dbflush.health },
   };
 }
 
@@ -355,6 +357,7 @@ server.listen(C.PORT, () => {
   notify.start();
   blocklists.start();
   metrics.start();
+  dbflush.start();
 });
 
 /* ---------- Arrêt propre : on termine les écritures en cours ---------- */

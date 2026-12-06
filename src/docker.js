@@ -69,10 +69,11 @@ const pause = ms => new Promise(r => setTimeout(r, ms));
 
 /** Crée et lance un exec cscli ; renvoie { body (Buffer brut), exitCode }. */
 function execRaw(args, tty, timeout) { return execSlot(() => execRawNow(args, tty, timeout)); }
-async function execRawNow(args, tty, timeout) {
-  const c = await dk('POST', cpath('/exec'), { AttachStdout: true, AttachStderr: true, Tty: tty, Cmd: ['cscli', ...args] }, timeout);
-  if (c.code === 404) throw new Error(`Conteneur "${C.CROWDSEC_CONTAINER}" introuvable (HTTP 404)`);
-  if (c.code === 409) throw new Error(`Conteneur "${C.CROWDSEC_CONTAINER}" arrêté`);
+function execRawNow(args, tty, timeout) { return execCmd(C.CROWDSEC_CONTAINER, ['cscli', ...args], tty, timeout); }
+async function execCmd(container, cmd, tty, timeout) {
+  const c = await dk('POST', `/containers/${encodeURIComponent(container)}/exec`, { AttachStdout: true, AttachStderr: true, Tty: tty, Cmd: cmd }, timeout);
+  if (c.code === 404) throw new Error(`Conteneur "${container}" introuvable (HTTP 404)`);
+  if (c.code === 409) throw new Error(`Conteneur "${container}" arrêté`);
   if (c.code !== 201) throw new Error('Docker exec: ' + c.body.toString().slice(0, 300));
   const id = JSON.parse(c.body).Id;
   if (!/^[\w-]{1,128}$/.test(String(id || ''))) throw new Error('Docker exec: identifiant invalide');
@@ -117,6 +118,28 @@ async function cscliJson(args, { timeout = 60000 } = {}) {
     if (!e.status) { Object.assign(health, { ok: false, at: Date.now(), err: redact(e.message).slice(0, 300) }); e.status = 502; }
     throw e;
   }
+}
+
+/**
+ * Run a command (argument array, no shell) in any container, without TTY.
+ * Returns { stdout, stderr, exitCode } and never throws on a non-zero exit code.
+ */
+async function execIn(container, cmd, { timeout = 60000 } = {}) {
+  needSocket();
+  const { body, exitCode } = await execSlot(() => execCmd(container, cmd, false, timeout));
+  const d = demux(body) || { stdout: body.toString('utf8'), stderr: '' };
+  return { ...d, exitCode };
+}
+
+/** Container environment as an object (Config.Env), or null if the container does not exist. */
+async function containerEnv(container) {
+  needSocket();
+  const r = await dk('GET', `/containers/${encodeURIComponent(container)}/json`, null, 10000);
+  if (r.code === 404) return null;
+  if (r.code !== 200) throw new Error(`Docker inspect ${container}: HTTP ${r.code}`);
+  const env = {};
+  for (const kv of JSON.parse(r.body).Config?.Env || []) { const i = kv.indexOf('='); if (i > 0) env[kv.slice(0, i)] = kv.slice(i + 1); }
+  return env;
 }
 
 /**
@@ -192,4 +215,4 @@ async function probe(name) {
     const j = JSON.parse(r.body); return j.State?.Running ? { ok: true, image: j.Config?.Image || '' } : { ok: false, code: 'stopped', error: 'arrêté' };
   } catch (e) { return { ok: false, error: redact(e.message).slice(0, 120) }; }
 }
-module.exports = { cscli, cscliJson, reload, readFile, demux, socketExists, needSocket, check, probe, health };
+module.exports = { cscli, cscliJson, execIn, containerEnv, reload, readFile, demux, socketExists, needSocket, check, probe, health };
