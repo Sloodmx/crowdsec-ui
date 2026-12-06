@@ -397,14 +397,15 @@ function paintSnapshot() {
     $('#sbStatus').textContent = '…'; return true;
   } catch { return false; }
 }
-async function load() {
-  if (loading) return loading;
+async function load(fresh) {
+  if (loading && !fresh) return loading;
+  if (loading) await loading.catch(() => {});
   const rf = $('#rf'); rf.classList.add('is-loading'); rf.setAttribute('aria-busy', 'true');
   loading = (async () => {
     try {
       const ext = $('#ext').checked ? '&ext=1' : '';
       const key = snapKey();
-      D = await api('GET', '/api/data?hours=' + $('#rg').value + ext);
+      D = await api('GET', '/api/data?hours=' + $('#rg').value + ext + (fresh ? '&fresh=1' : ''));
       try { const j = JSON.stringify(D); if (j.length < 3e6) localStorage.setItem(key, j); else localStorage.removeItem(key); } catch {}
       $('#msg').textContent = D.truncated ? t('Affichage limité aux 50 000 premières décisions : les external blocklists en contiennent davantage.') : '';
       const hc = $('#extCount'), hn = D.hidden?.n || 0;
@@ -416,6 +417,7 @@ async function load() {
       for (const f of DATA_LISTENERS) { try { f(D); } catch (x) { console.error(x); } }
       $('#sbStatus').textContent = clock();
       $('#sbStatus').title = D.ms ? `LAPI : ${(D.ms / 1000).toFixed(1)} s` + (D.stale ? ` · cache ${D.stale} s` : '') : '';
+      return true;
     } catch (e) {
       showErr(e); $('#sbStatus').textContent = t('Erreur LAPI');
       if ($('#kpi .sk')) { dirty.add('dash'); if (tab === 'dash') renderActive(); }
@@ -2230,7 +2232,7 @@ $('#thSel').value = ls.get('th', 'dark'); applyTheme();
 $('#ext').checked = ls.get('ext', '0') === '1';
 $('#ext').onchange = e => { ls.set('ext', e.target.checked ? '1' : '0'); paintSnapshot(); load(); };
 $('#rg').onchange = () => { syncRangeChips(); paintSnapshot(); load(); syncHashSoon(); if (LOADERS.mt) { LOADERS.mt.at = 0; if (tab === 'mt') ensure('mt', true); } };
-$('#rf').onclick = () => { load(); loadHealth(); if (LOADERS[tab]) ensure(tab, true); if (tab === 'st') loadSettings(true); };
+$('#rf').onclick = () => { load(true).then(ok => { if (ok) toast(t('Données à jour')); }); loadHealth(); if (LOADERS[tab]) ensure(tab, true); if (tab === 'st') loadSettings(true); };
 Object.keys(SVIEW).forEach(svRenderBtn);
 started = true;
 // Lien partagé (#vue?q=…) prioritaire, sinon dernière vue ouverte.
