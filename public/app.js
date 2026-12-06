@@ -471,7 +471,7 @@ async function loadHealth() {
     hset('#hLapi', h.lapi.ok === false ? 'err' : h.lapi.ok ? 'ok' : '', h.lapi.ok === false ? t('erreur') : h.lapi.fetchMs ? (h.lapi.fetchMs / 1000).toFixed(1) + ' s' : h.lapi.at ? ago(h.lapi.at) : '…', tr(h.lapi.err) || (h.lapi.fetchMs ? T('Durée du dernier chargement complet depuis le LAPI', 'Last full LAPI load time') : ''));
     $('#crumbDot').dataset.s = h.lapi.ok === false ? 'err' : h.lapi.ok ? 'ok' : '';
     hset('#hDocker', h.docker.ok ? 'ok' : 'err', h.docker.ok ? 'OK' : h.docker.socket ? t('erreur') : t('absent'), tr(h.docker.err) || '');
-    hset('#hStats', h.stats.ok === false ? 'err' : h.stats.last ? 'ok' : '', h.stats.last ? ago(h.stats.last) : t('jamais'), h.stats.err || '');
+    hset('#hStats', h.stats.ok === false ? 'err' : h.stats.last ? 'ok' : '', h.stats.ok === false ? t('échec') : h.stats.last ? ago(h.stats.last) : t('jamais'), h.stats.ok === false ? `${tr(h.stats.err || '')}${h.stats.last ? ` · ${t('dernier succès')} : ${ago(h.stats.last)}` : ''}` : '');
     hset('#hDdns', h.ddns.errors ? 'warn' : h.ddns.last ? 'ok' : '', h.ddns.running ? '…' : h.ddns.errors ? h.ddns.errors + ' ' + t('erreur(s)') : h.ddns.last ? ago(h.ddns.last) : t('jamais'));
     hset('#hBl', h.blocklists.running ? 'warn' : h.blocklists.errors ? 'warn' : h.blocklists.last ? 'ok' : '', h.blocklists.running ? t('import…') : h.blocklists.last ? ago(h.blocklists.last) : t('jamais'));
   } catch (e) { hset('#hLapi', 'err', t('erreur'), e.message); }
