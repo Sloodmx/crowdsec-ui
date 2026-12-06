@@ -282,8 +282,15 @@ async function decisionsFor() {
   else if (Date.now() - DC.t > DEC_MS) decRefresh().catch(() => {});
 }
 
-async function getData(h, ext = false) {
+async function getData(h, ext = false, fresh = false) {
   lastUse = Date.now();
+  // Bouton « Rafraîchir » : on attend une resynchronisation avec le LAPI (au plus 20 s) au lieu de servir le cache.
+  if (fresh) {
+    const jobs = [];
+    if (AL.map) jobs.push(alertsInc());
+    if (DC.raw) jobs.push(decRefresh().catch(() => {}));
+    if (jobs.length) await Promise.race([Promise.allSettled(jobs), new Promise(r => setTimeout(r, 20000).unref?.())]);
+  }
   const [ar, dr] = await Promise.allSettled([alertsFor(h), decisionsFor()]);
   if (ar.status === 'rejected' && dr.status === 'rejected') throw ar.reason;
   const alertsOk = ar.status === 'fulfilled', decisionsOk = dr.status === 'fulfilled' && !!DC.raw;

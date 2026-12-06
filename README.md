@@ -551,8 +551,9 @@ The container runs with `cap_drop: ALL`, so it can only write to a `./data` fold
 
 | Version | Highlights |
 |---|---|
-| 3.9 | Metrics follow the selected period (counter snapshots every 5 minutes) |
+| 3.10.3 | The refresh button waits for fresh LAPI data instead of returning the server cache |
 | 3.10 | Optional hourly purge of expired decisions in an external PostgreSQL database (`DB_CONTAINER`, toggle in Settings → CrowdSec connection) |
+| 3.9 | Metrics follow the selected period (counter snapshots every 5 minutes) |
 | 3.8 | Unique-IP estimate per level, revised levels, ThreatFox feed, AbuseIPDB direct API |
 | 3.7 | Blocklist protection levels (Minimal, Standard, Strong, Maximum) |
 | 3.6 | *All* period, total banned IPs KPI, connection settings in the UI (LAPI, machine, bouncer key, container, DDNS interval, retention, metrics URLs), softer light theme, new Metrics page, allowlist deletion |
