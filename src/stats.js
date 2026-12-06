@@ -26,7 +26,10 @@ if (!(stats.v >= 2)) {
   stats.v = 2;
   store.save(FILE, stats);
 }
-const health = { last: stats.last || 0, ok: null, err: '' };
+const health = { last: stats.last || 0, ok: null, err: '', tries: 0 };
+// Tâche de fond : un LAPI lent (gros historique, Raspberry Pi) peut dépasser les 30 s des requêtes de l'interface.
+const BG_MS = 180000;
+let retryT = null;
 const inc = (o, k, n = 1) => { if (k) o[k] = (o[k] || 0) + n; };
 /*
  * v3 : champs supplémentaires par jour pour l'historique longue durée et les pages par site :
@@ -45,7 +48,7 @@ async function backfillV3() {
   if (stats.v >= 3) return;
   try {
     const lid = Number(stats.lid) || 0;
-    const a = (await lapiAlerts('since=720h') || []).filter(x => alertKind(x) === 'local' && Number(x.id) <= lid);
+    const a = (await lapiAlerts('since=720h', BG_MS) || []).filter(x => alertKind(x) === 'local' && Number(x.id) <= lid);
     for (const x of a) { const k = (x.created_at || x.start_at || '').slice(0, 10), d = stats.days[k]; if (d) addExtra(d, x); }
     stats.v = 3;
     await store.save(FILE, stats);
@@ -57,7 +60,7 @@ const collect = singleFlight(async () => {
     await backfillV3();
     const now = Date.now(), lid = Number(stats.lid) || 0;
     const sinceH = Math.min(Math.max(Math.ceil((now - (stats.last || now - 168 * 36e5)) / 36e5) + 1, 24), 720);
-    const a = (await lapiAlerts(`since=${sinceH}h`) || []).filter(x => alertKind(x) === 'local' && Number(x.id) > lid).sort((x, y) => Number(x.id) - Number(y.id));
+    const a = (await lapiAlerts(`since=${sinceH}h`, BG_MS) || []).filter(x => alertKind(x) === 'local' && Number(x.id) > lid).sort((x, y) => Number(x.id) - Number(y.id));
     for (const x of a) {
       const k = (x.created_at || x.start_at || '').slice(0, 10);
       const id = Number(x.id);
@@ -75,11 +78,17 @@ const collect = singleFlight(async () => {
       d.ips = capObj(d.ips, 500); if (d.tg) d.tg = capObj(d.tg, 200); if (d.uri) d.uri = capObj(d.uri, 100);
     }
     stats.last = now;
-    Object.assign(health, { last: now, ok: true, err: '' });
+    Object.assign(health, { last: now, ok: true, err: '', tries: 0 });
     await store.save(FILE, stats);
   } catch (e) {
-    Object.assign(health, { ok: false, err: e.message.slice(0, 300) });
-    console.error('stats:', e.message);
+    const msg = e.name === 'TimeoutError' || /aborted|timeout/i.test(e.message) ? `Le LAPI n'a pas répondu en ${BG_MS / 1000} s`
+      : e.message === 'fetch failed' ? `LAPI injoignable${e.cause?.code ? ' (' + e.cause.code + ')' : ''}` : e.message;
+    health.tries++;
+    Object.assign(health, { ok: false, err: msg.slice(0, 300) });
+    console.error('stats:', msg);
+    // Nouvel essai dans 5, 10 puis 20 min au lieu d'attendre l'heure suivante.
+    clearTimeout(retryT);
+    if (health.tries <= 3) { retryT = setTimeout(collect, 5 * 60000 * 2 ** (health.tries - 1)); retryT.unref?.(); }
   }
 });
 

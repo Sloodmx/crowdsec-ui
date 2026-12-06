@@ -34,14 +34,14 @@ function login() {
   return loginP;
 }
 
-async function rawLapi(p, method, body) {
+async function rawLapi(p, method, body, ms = 30000) {
   for (let i = 0; i < 2; i++) {
     if (!token || Date.now() > exp) await login();
     const r = await fetch(C.LAPI_URL + p, {
       method,
       headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', 'User-Agent': C.UA },
       body: body ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(30000),
+      signal: AbortSignal.timeout(ms),
     });
     if (r.status === 401) { token = null; continue; }
     const t = await r.text();
@@ -51,9 +51,9 @@ async function rawLapi(p, method, body) {
   const e = new Error('Auth LAPI échouée'); e.lapiAuth = true; throw e;
 }
 
-async function lapi(p, method = 'GET', body) {
+async function lapi(p, method = 'GET', body, ms) {
   try {
-    const r = await rawLapi(p, method, body);
+    const r = await rawLapi(p, method, body, ms);
     Object.assign(health, { ok: true, at: Date.now(), err: '' });
     return r;
   } catch (e) {
@@ -94,10 +94,10 @@ function decisionKind(k, ak) {
 /** Compatibilité : vrai pour tout ce qui n'est pas une alerte locale (CAPI ou external). */
 const isCapi = x => alertKind(x) !== 'local';
 
-async function lapiAlerts(params) {
+async function lapiAlerts(params, ms) {
   const [r4, r6] = await Promise.allSettled([
-    lapi(`/v1/alerts?${params}&scope=Ip&limit=5000`),
-    lapi(`/v1/alerts?${params}&scope=Range&limit=5000`),
+    lapi(`/v1/alerts?${params}&scope=Ip&limit=5000`, 'GET', undefined, ms),
+    lapi(`/v1/alerts?${params}&scope=Range&limit=5000`, 'GET', undefined, ms),
   ]);
   if (r4.status === 'rejected' && r6.status === 'rejected') throw r4.reason;
   const all = [...(r4.status === 'fulfilled' ? r4.value || [] : []), ...(r6.status === 'fulfilled' ? r6.value || [] : [])];
