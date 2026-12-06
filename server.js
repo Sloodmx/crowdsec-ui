@@ -38,7 +38,7 @@ try {
 } catch (e) { console.error('public/ introuvable :', e.message); }
 /* Version + anti-cache : index.html référence app.js?v=<empreinte>, donc tout nouveau déploiement
    force le navigateur à recharger les scripts et la feuille de style. */
-const VERSION = '3.8.0';
+const VERSION = '3.9.0';
 /* Pour index.html et login.html : références vers les ressources avec empreinte (?v=…) + version. */
 for (const page of ['/index.html', '/login.html']) {
   const idx = STATIC.get(page);
@@ -220,7 +220,7 @@ const routes = [
   ['POST', '/api/notif', async c => { const b = await c.body(); const r = await notify.op(b); c.audit({ op: b.op, id: b.id }); return r; }, true],
   ['GET', '/api/blocklists', () => blocklists.view()],
   ['POST', '/api/blocklists', async c => { const b = await c.body(); const r = await blocklists.op(b); c.audit({ op: b.op, id: b.id }); return r; }, true],
-  ['GET', '/api/metrics', () => metrics.getMetrics()],
+  ['GET', '/api/metrics', c => metrics.getMetricsWindow(Math.min(Math.max(parseInt(c.q.get('hours'), 10) || 0, 0), 24 * 400))],
   // Moteur CrowdSec (cscli via le socket Docker)
   ['GET', '/api/engine/machines', () => engine.machines()],
   ['POST', '/api/engine/machines', async c => { const b = await c.body(); const r = await engine.machineOp(b); c.audit({ op: b.op, name: b.name }); return r; }, true],
@@ -354,6 +354,7 @@ server.listen(C.PORT, () => {
   report.start();
   notify.start();
   blocklists.start();
+  metrics.start();
 });
 
 /* ---------- Arrêt propre : on termine les écritures en cours ---------- */
@@ -361,6 +362,7 @@ for (const sig of ['SIGTERM', 'SIGINT']) {
   process.on(sig, async () => {
     console.log(sig + ' reçu, écriture des données…');
     const t = setTimeout(() => process.exit(0), 5000);
+    metrics.save();
     await store.flush();
     clearTimeout(t);
     process.exit(0);

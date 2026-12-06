@@ -90,7 +90,7 @@ It shows your alerts and active decisions, replays attacks on a world map, break
 
 These pages run `cscli` inside the CrowdSec container, so they need the Docker socket.
 
-- **Metrics:** Prometheus metrics from one or several CrowdSec agents, shown per source or combined:
+- **Metrics:** Prometheus metrics from one or several CrowdSec agents, shown per source or combined, for the period selected at the top (1 h, 24 h, 48 h, 7 d, 30 d; *All* = cumulative since CrowdSec started). Counters such as log lines read and parsed, bouncer and machine calls, AppSec requests and scenario overflows are snapshotted every 5 minutes (kept every 5 min for 2 h, hourly for 50 h, daily for 32 days) and the page shows the difference over the period; a CrowdSec restart is handled. Gauges (active decisions, current buckets) always show the current state:
   - summary cards: bouncer API calls, alerts posted by machines (with API calls and heartbeats), AppSec requests and blocks, whitelist hits, log lines read and unparsed, parse success rate and average parsing time, active decisions, alerts;
   - a card per **remediation component**: decision API mode (live, stream or mixed), total requests, empty vs non-empty responses, routes called;
   - a card per **log processor**: alert posts, heartbeats, other API calls, routes;
@@ -403,7 +403,7 @@ All endpoints are under `/api` and require authentication: a session cookie (fro
 | GET / POST ✎ | `/api/console` | Console enrolment status and sharing options. |
 | GET / POST ✎ | `/api/notif` | Channels, rules and log; operations `addChannel`, `updateChannel`, `delChannel`, `addRule`, `delRule`, `toggle`, `test`, `clearLog`. |
 | GET / POST ✎ | `/api/blocklists` | Configuration and feed status; operations `cfg`, `toggle`, `addCustom`, `delCustom`, `run`, `purge`. |
-| GET | `/api/metrics` | Parsed Prometheus metrics from every metrics source. |
+| GET | `/api/metrics?hours=24` | Parsed Prometheus metrics from every metrics source; with `hours`, counters cover that period (`win.since` gives the snapshot used). |
 
 JSON responses are gzip-compressed when the client accepts it.
 
@@ -454,6 +454,7 @@ Everything is stored in `DATA_DIR` (`./data` on the host by default):
 | File | Content |
 |---|---|
 | `stats.json` | Daily aggregated statistics (long-term history) |
+| `metrics-history.json` | Prometheus counter snapshots used for per-period metrics (32 days max) |
 | `reports.json` | Weekly report settings and the last 26 reports |
 | `cti.json` | CTI key (if set in the UI), monthly usage and cached results |
 | `connection.json` | Connection values saved in *Settings* (including the machine password and bouncer key) |
@@ -546,6 +547,7 @@ The container runs with `cap_drop: ALL`, so it can only write to a `./data` fold
 
 | Version | Highlights |
 |---|---|
+| 3.9 | Metrics follow the selected period (counter snapshots every 5 minutes) |
 | 3.8 | Unique-IP estimate per level, revised levels, ThreatFox feed, AbuseIPDB direct API |
 | 3.7 | Blocklist protection levels (Minimal, Standard, Strong, Maximum) |
 | 3.6 | *All* period, total banned IPs KPI, connection settings in the UI (LAPI, machine, bouncer key, container, DDNS interval, retention, metrics URLs), softer light theme, new Metrics page, allowlist deletion |
