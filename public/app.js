@@ -2098,16 +2098,23 @@ async function paintConn() {
   $('#cnMetrics').innerHTML = (CONN.metrics.length ? CONN.metrics : [{ name: '', url: '' }]).map(cnRow).join('');
   $$('.cn-src').forEach(x => { const s = CONN.sources[x.dataset.src]; x.textContent = t(SRC[s] || s); x.className = 'cn-src ' + s; });
   $('#cnTest').innerHTML = '';
+  // Expired decisions purge (external PostgreSQL only)
+  const f = CONN.dbFlush || {};
+  $('#cnDbOn').checked = !!CONN.dbContainer; $('#cnDb').value = CONN.dbContainer || ''; $('#cnDb').disabled = !CONN.dbContainer;
+  $('#cnDbStatus').textContent = !CONN.dbContainer ? t('Désactivé') : !f.at ? t('Activé, premier passage dans moins d\'une minute') : f.ok ? `${t('Dernier passage')} : ${new Date(f.at).toLocaleString()} · ${f.deleted} ${t('décisions supprimées')}` : `${t('Échec du dernier passage')} : ${f.err}`;
 }
+$('#cnDbOn').onchange = () => { $('#cnDb').disabled = !$('#cnDbOn').checked; if ($('#cnDbOn').checked && !$('#cnDb').value) $('#cnDb').value = 'crowdsec-db'; };
 const cnBody = () => {
   const b = { lapiUrl: $('#cnUrl').value.trim(), machineId: $('#cnId').value.trim(), metrics: $$('#cnMetrics .cn-row').map(r => ({ name: r.querySelector('.cn-n').value.trim(), url: r.querySelector('.cn-u').value.trim() })).filter(m => m.url) };
   if ($('#cnPw').value) b.machinePassword = $('#cnPw').value; if ($('#cnKey').value) b.bouncerKey = $('#cnKey').value.trim();
   if (b.lapiUrl === CONN?.lapiUrl) delete b.lapiUrl; if (b.machineId === CONN?.machineId) delete b.machineId;
   const ct = $('#cnCt').value.trim(), dd = +$('#cnDd').value, sd = +$('#cnSd').value;
   if (ct && ct !== CONN?.container) b.container = ct; if (dd && dd !== CONN?.ddnsInterval) b.ddnsInterval = dd; if (sd && sd !== CONN?.statsDays) b.statsDays = sd;
+  const db = $('#cnDbOn').checked ? $('#cnDb').value.trim() : '';
+  if (db !== (CONN?.dbContainer || '')) b.dbContainer = db;
   return b;
 };
-const testHtml = r => `<div class="cn-res ${r.lapi.ok ? 'ok' : 'bad'}">LAPI : ${r.lapi.ok ? t('connexion réussie') + ` (${r.lapi.ms} ms)` : esc(r.lapi.error)}</div>` + (r.container ? `<div class="cn-res ${r.container.ok ? 'ok' : 'bad'}">${t('Conteneur')} ${esc(r.container.name)} : ${r.container.ok ? t('en marche') + (r.container.image ? ` (${esc(r.container.image)})` : '') : esc(({ missing: t('introuvable'), stopped: t('arrêté'), socket: t('Socket Docker introuvable') })[r.container.code] || r.container.error)}</div>` : '') + r.metrics.map(m => `<div class="cn-res ${m.ok ? 'ok' : 'bad'}">${esc(m.name)} : ${m.ok ? t('métriques reçues') : esc(m.error)}</div>`).join('');
+const testHtml = r => `<div class="cn-res ${r.lapi.ok ? 'ok' : 'bad'}">LAPI : ${r.lapi.ok ? t('connexion réussie') + ` (${r.lapi.ms} ms)` : esc(r.lapi.error)}</div>` + (r.container ? `<div class="cn-res ${r.container.ok ? 'ok' : 'bad'}">${t('Conteneur')} ${esc(r.container.name)} : ${r.container.ok ? t('en marche') + (r.container.image ? ` (${esc(r.container.image)})` : '') : esc(({ missing: t('introuvable'), stopped: t('arrêté'), socket: t('Socket Docker introuvable') })[r.container.code] || r.container.error)}</div>` : '') + (r.dbContainer ? `<div class="cn-res ${r.dbContainer.ok ? 'ok' : 'bad'}">${t('Conteneur')} ${esc(r.dbContainer.name)} : ${r.dbContainer.ok ? t('en marche') : esc(({ missing: t('introuvable'), stopped: t('arrêté'), socket: t('Socket Docker introuvable') })[r.dbContainer.code] || r.dbContainer.error)}</div>` : '') + r.metrics.map(m => `<div class="cn-res ${m.ok ? 'ok' : 'bad'}">${esc(m.name)} : ${m.ok ? t('métriques reçues') : esc(m.error)}</div>`).join('');
 $('#cnAddM').onclick = () => $('#cnMetrics').insertAdjacentHTML('beforeend', cnRow());
 document.addEventListener('click', e => { const d = e.target.closest('[data-cn-del]'); if (d) { d.closest('.cn-row').remove(); if (!$('#cnMetrics .cn-row')) $('#cnMetrics').innerHTML = cnRow(); } });
 $('#cnTestBtn').onclick = async () => { const b = $('#cnTestBtn'); b.disabled = true; $('#cnTest').textContent = t('Test en cours…'); try { $('#cnTest').innerHTML = testHtml(await api('POST', '/api/connection', { op: 'test', ...cnBody() })); } catch (e) { $('#cnTest').textContent = e.message; } b.disabled = false; };
@@ -2120,7 +2127,7 @@ $('#cnSave').onclick = async () => {
 };
 $('#cnReset').onclick = async () => {
   if (!await confirmDlg({ title: t('Revenir aux variables d\'environnement ?'), body: esc(t('Les valeurs enregistrées ici sont effacées ; celles du docker-compose reprennent effet.')), ok: t('Confirmer') })) return;
-  try { await api('POST', '/api/connection', { op: 'save', lapiUrl: null, machineId: null, machinePassword: null, bouncerKey: null, metrics: null, container: null, ddnsInterval: null, statsDays: null, force: true }); toast(t('Action effectuée')); await paintConn(); load(); } catch (e) { fail(e); }
+  try { await api('POST', '/api/connection', { op: 'save', lapiUrl: null, machineId: null, machinePassword: null, bouncerKey: null, metrics: null, container: null, ddnsInterval: null, statsDays: null, dbContainer: null, force: true }); toast(t('Action effectuée')); await paintConn(); load(); } catch (e) { fail(e); }
 };
 async function paintCtiSettings(force) {
   const s = await ctiStatus(force), el = $('#ctiInfo'); if (!el) return;

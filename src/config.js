@@ -17,13 +17,14 @@ const optNum = v => (v !== undefined && v !== '' && Number.isFinite(+v) ? +v : n
  * comme avant, et un changement s'applique sans redémarrage.
  */
 const fs = require('fs');
-const CONN_KEYS = ['LAPI_URL', 'MACHINE_ID', 'MACHINE_PASSWORD', 'LAPI_BOUNCER_KEY', 'METRICS_URLS', 'CROWDSEC_CONTAINER', 'DDNS_INTERVAL', 'STATS_DAYS'];
+const CONN_KEYS = ['LAPI_URL', 'MACHINE_ID', 'MACHINE_PASSWORD', 'LAPI_BOUNCER_KEY', 'METRICS_URLS', 'CROWDSEC_CONTAINER', 'DDNS_INTERVAL', 'STATS_DAYS', 'DB_CONTAINER'];
 /** Clés numériques : [min, max]. */
 const CONN_NUM = { DDNS_INTERVAL: [30, 86400], STATS_DAYS: [1, 3650] };
 const ENV_CONN = {
   LAPI_URL: (env.LAPI_URL || 'http://crowdsec:8080').replace(/\/+$/, ''), MACHINE_ID: env.MACHINE_ID || '', MACHINE_PASSWORD: env.MACHINE_PASSWORD || '',
   LAPI_BOUNCER_KEY: env.LAPI_BOUNCER_KEY || '', METRICS_URLS: env.METRICS_URLS || '',
   CROWDSEC_CONTAINER: env.CROWDSEC_CONTAINER || 'crowdsec', DDNS_INTERVAL: num(env.DDNS_INTERVAL, 300, 30, 86400), STATS_DAYS: num(env.STATS_DAYS, 365, 1, 3650),
+  DB_CONTAINER: env.DB_CONTAINER || '',
 };
 const CONN_FILE = path.join(env.DATA_DIR || '/data', 'connection.json');
 let UI_CONN = {};
@@ -68,10 +69,9 @@ const C = {
   ABUSEIPDB_API_KEY: (env.ABUSEIPDB_API_KEY || (() => { try { return env.ABUSEIPDB_API_KEY_FILE ? fs.readFileSync(env.ABUSEIPDB_API_KEY_FILE, 'utf8') : ''; } catch { return ''; } })()).trim(),
   ABUSEIPDB_URL: env.ABUSEIPDB_URL || 'https://api.abuseipdb.com/api/v2/blacklist',
 
-  // v3.10: hourly purge of expired decisions in the CrowdSec PostgreSQL database (empty = disabled).
-  // CrowdSec's own db_config.flush only prunes alerts, so expired blocklist decisions pile up and slow
-  // down /v1/decisions/stream until bouncers time out.
-  DB_CONTAINER: env.DB_CONTAINER || '',
+  // v3.10: periodic purge of expired decisions in the CrowdSec PostgreSQL database. DB_CONTAINER (empty =
+  // disabled) is a connection setting, editable in Settings. CrowdSec's own db_config.flush only prunes
+  // alerts, so expired blocklist decisions pile up and slow down /v1/decisions/stream until bouncers time out.
   DB_FLUSH_INTERVAL: num(env.DB_FLUSH_INTERVAL, 3600, 300, 86400),
   DB_FLUSH_GRACE_HOURS: num(env.DB_FLUSH_GRACE_HOURS, 1, 0, 720),
   // Origins never purged, so the history of local detections and manual bans stays complete.

@@ -33,11 +33,20 @@ async function run() {
   return health;
 }
 
+// Checked every minute so that enabling / disabling it in Settings applies without a restart.
+function tick() {
+  health.enabled = !!C.DB_CONTAINER;
+  if (health.enabled && Date.now() - health.at >= C.DB_FLUSH_INTERVAL * 1000) run();
+}
 function start() {
-  if (!C.DB_CONTAINER) return;
-  health.enabled = true;
-  setTimeout(run, 60000).unref?.();
-  setInterval(run, C.DB_FLUSH_INTERVAL * 1000).unref?.();
+  setTimeout(tick, 60000).unref?.();
+  setInterval(tick, 60000).unref?.();
+}
+/** Called after the setting changes: run now when it was just enabled, reset the status when disabled. */
+function changed() {
+  health.enabled = !!C.DB_CONTAINER;
+  Object.assign(health, { ok: null, at: 0, deleted: 0, err: '' });
+  if (health.enabled) run();
 }
 
-module.exports = { start, run, health };
+module.exports = { start, run, changed, health };
