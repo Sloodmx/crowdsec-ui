@@ -33,6 +33,7 @@ services:
       # ABUSEIPDB_API_KEY: ""                         # optional: AbuseIPDB direct API key (can also be set in Blocklists)
       AUDIT_FILE: "/data/audit.log"                   # audit log of every change (ban, unban, allowlist…)
       DDNS_INTERVAL: "300"                            # seconds between DNS re-resolutions
+      # DB_CONTAINER: "crowdsec-db"                   # PostgreSQL container: hourly purge of expired decisions
       METRICS_URLS: "Pi5=http://192.168.0.X:6060/metrics;TrueNAS=http://192.168.0.Y:6060/metrics;Oracle VPS=http://10.0.0.Z:6060/metrics"
       # TRUST_PROXY: "true"                           # behind a reverse proxy: read the client IP from X-Forwarded-For
       # ALLOWED_HOSTS: "crowdsec.example.com,192.168.0.X"  # accepted Host headers (blocks DNS rebinding)

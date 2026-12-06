@@ -68,6 +68,15 @@ const C = {
   ABUSEIPDB_API_KEY: (env.ABUSEIPDB_API_KEY || (() => { try { return env.ABUSEIPDB_API_KEY_FILE ? fs.readFileSync(env.ABUSEIPDB_API_KEY_FILE, 'utf8') : ''; } catch { return ''; } })()).trim(),
   ABUSEIPDB_URL: env.ABUSEIPDB_URL || 'https://api.abuseipdb.com/api/v2/blacklist',
 
+  // v3.10: hourly purge of expired decisions in the CrowdSec PostgreSQL database (empty = disabled).
+  // CrowdSec's own db_config.flush only prunes alerts, so expired blocklist decisions pile up and slow
+  // down /v1/decisions/stream until bouncers time out.
+  DB_CONTAINER: env.DB_CONTAINER || '',
+  DB_FLUSH_INTERVAL: num(env.DB_FLUSH_INTERVAL, 3600, 300, 86400),
+  DB_FLUSH_GRACE_HOURS: num(env.DB_FLUSH_GRACE_HOURS, 1, 0, 720),
+  // Origins never purged, so the history of local detections and manual bans stays complete.
+  DB_FLUSH_KEEP_ORIGINS: (env.DB_FLUSH_KEEP_ORIGINS ?? 'crowdsec,cscli').split(',').map(s => s.trim()).filter(s => /^[\w.:-]{1,64}$/.test(s)),
+
   PUBLIC_DIR: path.join(__dirname, '..', 'public'),
 };
 for (const k of CONN_KEYS) Object.defineProperty(C, k, { get: () => connGet(k), enumerable: true });
