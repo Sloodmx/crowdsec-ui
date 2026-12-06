@@ -2101,9 +2101,12 @@ async function paintConn() {
   // Expired decisions purge (external PostgreSQL only)
   const f = CONN.dbFlush || {};
   $('#cnDbOn').checked = !!CONN.dbContainer; $('#cnDb').value = CONN.dbContainer || ''; $('#cnDb').disabled = !CONN.dbContainer;
+  const iv = $('#cnDbIv'), ivs = String(CONN.dbFlushInterval || 3600);
+  if (![...iv.options].some(o => o.value === ivs)) iv.add(new Option(Math.round(ivs / 60) + ' min', ivs));
+  iv.value = ivs; iv.disabled = !CONN.dbContainer;
   $('#cnDbStatus').textContent = !CONN.dbContainer ? t('Désactivé') : !f.at ? t('Activé, premier passage dans moins d\'une minute') : f.ok ? `${t('Dernier passage')} : ${new Date(f.at).toLocaleString()} · ${f.deleted} ${t('décisions supprimées')}` : `${t('Échec du dernier passage')} : ${f.err}`;
 }
-$('#cnDbOn').onchange = () => { $('#cnDb').disabled = !$('#cnDbOn').checked; if ($('#cnDbOn').checked && !$('#cnDb').value) $('#cnDb').value = 'crowdsec-db'; };
+$('#cnDbOn').onchange = () => { $('#cnDb').disabled = $('#cnDbIv').disabled = !$('#cnDbOn').checked; if ($('#cnDbOn').checked && !$('#cnDb').value) $('#cnDb').value = 'crowdsec-db'; };
 const cnBody = () => {
   const b = { lapiUrl: $('#cnUrl').value.trim(), machineId: $('#cnId').value.trim(), metrics: $$('#cnMetrics .cn-row').map(r => ({ name: r.querySelector('.cn-n').value.trim(), url: r.querySelector('.cn-u').value.trim() })).filter(m => m.url) };
   if ($('#cnPw').value) b.machinePassword = $('#cnPw').value; if ($('#cnKey').value) b.bouncerKey = $('#cnKey').value.trim();
@@ -2112,6 +2115,7 @@ const cnBody = () => {
   if (ct && ct !== CONN?.container) b.container = ct; if (dd && dd !== CONN?.ddnsInterval) b.ddnsInterval = dd; if (sd && sd !== CONN?.statsDays) b.statsDays = sd;
   const db = $('#cnDbOn').checked ? $('#cnDb').value.trim() : '';
   if (db !== (CONN?.dbContainer || '')) b.dbContainer = db;
+  const iv = +$('#cnDbIv').value; if (db && iv && iv !== CONN?.dbFlushInterval) b.dbFlushInterval = iv;
   return b;
 };
 const testHtml = r => `<div class="cn-res ${r.lapi.ok ? 'ok' : 'bad'}">LAPI : ${r.lapi.ok ? t('connexion réussie') + ` (${r.lapi.ms} ms)` : esc(r.lapi.error)}</div>` + (r.container ? `<div class="cn-res ${r.container.ok ? 'ok' : 'bad'}">${t('Conteneur')} ${esc(r.container.name)} : ${r.container.ok ? t('en marche') + (r.container.image ? ` (${esc(r.container.image)})` : '') : esc(({ missing: t('introuvable'), stopped: t('arrêté'), socket: t('Socket Docker introuvable') })[r.container.code] || r.container.error)}</div>` : '') + (r.dbContainer ? `<div class="cn-res ${r.dbContainer.ok ? 'ok' : 'bad'}">${t('Conteneur')} ${esc(r.dbContainer.name)} : ${r.dbContainer.ok ? t('en marche') : esc(({ missing: t('introuvable'), stopped: t('arrêté'), socket: t('Socket Docker introuvable') })[r.dbContainer.code] || r.dbContainer.error)}</div>` : '') + r.metrics.map(m => `<div class="cn-res ${m.ok ? 'ok' : 'bad'}">${esc(m.name)} : ${m.ok ? t('métriques reçues') : esc(m.error)}</div>`).join('');
@@ -2127,7 +2131,7 @@ $('#cnSave').onclick = async () => {
 };
 $('#cnReset').onclick = async () => {
   if (!await confirmDlg({ title: t('Revenir aux variables d\'environnement ?'), body: esc(t('Les valeurs enregistrées ici sont effacées ; celles du docker-compose reprennent effet.')), ok: t('Confirmer') })) return;
-  try { await api('POST', '/api/connection', { op: 'save', lapiUrl: null, machineId: null, machinePassword: null, bouncerKey: null, metrics: null, container: null, ddnsInterval: null, statsDays: null, dbContainer: null, force: true }); toast(t('Action effectuée')); await paintConn(); load(); } catch (e) { fail(e); }
+  try { await api('POST', '/api/connection', { op: 'save', lapiUrl: null, machineId: null, machinePassword: null, bouncerKey: null, metrics: null, container: null, ddnsInterval: null, statsDays: null, dbContainer: null, dbFlushInterval: null, force: true }); toast(t('Action effectuée')); await paintConn(); load(); } catch (e) { fail(e); }
 };
 async function paintCtiSettings(force) {
   const s = await ctiStatus(force), el = $('#ctiInfo'); if (!el) return;
