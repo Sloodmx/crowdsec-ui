@@ -253,7 +253,7 @@ All settings are environment variables. Only the LAPI credentials are mandatory.
 | `CTI_CACHE_DAYS` | `7` | How long a CTI result is reused without a new lookup. |
 | `TZ` | (UTC) | Time zone of the server, used for the weekly report schedule. |
 | `DDNS_INTERVAL` ⚙ | `300` | Seconds between DNS re-resolutions (minimum 30). |
-| `DB_CONTAINER` | *(empty)* | CrowdSec PostgreSQL container name. When set, expired decisions are purged every `DB_FLUSH_INTERVAL` seconds (CrowdSec's `db_config.flush` only prunes alerts, so expired blocklist decisions pile up and slow down bouncers). Uses the Docker socket and the container's local trust, no password needed. |
+| `DB_CONTAINER` ⚙ | *(empty)* | CrowdSec PostgreSQL container name (can also be enabled / disabled in Settings → CrowdSec connection). Only useful if CrowdSec stores its data in an external PostgreSQL database, not with the default SQLite. When set, expired decisions are purged every `DB_FLUSH_INTERVAL` seconds (CrowdSec's `db_config.flush` only prunes alerts, so expired blocklist decisions pile up and slow down bouncers). Uses the Docker socket and the container's local trust, no password needed. |
 | `DB_FLUSH_INTERVAL` | `3600` | Seconds between purges (300 to 86400). |
 | `DB_FLUSH_GRACE_HOURS` | `1` | Only decisions expired for more than this many hours are removed. |
 | `DB_FLUSH_KEEP_ORIGINS` | `crowdsec,cscli` | Decision origins never purged (local detections and manual bans keep their full history). |
@@ -552,7 +552,7 @@ The container runs with `cap_drop: ALL`, so it can only write to a `./data` fold
 | Version | Highlights |
 |---|---|
 | 3.9 | Metrics follow the selected period (counter snapshots every 5 minutes) |
-| 3.10 | Optional hourly purge of expired decisions in the PostgreSQL database (`DB_CONTAINER`) |
+| 3.10 | Optional hourly purge of expired decisions in an external PostgreSQL database (`DB_CONTAINER`, toggle in Settings → CrowdSec connection) |
 | 3.8 | Unique-IP estimate per level, revised levels, ThreatFox feed, AbuseIPDB direct API |
 | 3.7 | Blocklist protection levels (Minimal, Standard, Strong, Maximum) |
 | 3.6 | *All* period, total banned IPs KPI, connection settings in the UI (LAPI, machine, bouncer key, container, DDNS interval, retention, metrics URLs), softer light theme, new Metrics page, allowlist deletion |

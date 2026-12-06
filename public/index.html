@@ -396,6 +396,12 @@
             <div class="field"><label for="cnDd">Intervalle DDNS (secondes, 30 min.)</label><input id="cnDd" type="number" min="30" max="86400" step="1"><small class="cn-src" data-src="DDNS_INTERVAL"></small></div>
             <div class="field"><label for="cnSd">Rétention de l'historique (jours)</label><input id="cnSd" type="number" min="1" max="3650" step="1"><small class="cn-src" data-src="STATS_DAYS"></small></div>
           </div>
+          <div class="field" style="margin-top:14px">
+            <label class="check"><input type="checkbox" id="cnDbOn"> Nettoyer les décisions expirées (base PostgreSQL externe)</label>
+            <p class="help" style="margin:6px 0 8px">À activer seulement si CrowdSec utilise une base PostgreSQL dans un conteneur séparé (par défaut, CrowdSec utilise SQLite et n'en a pas besoin). Le nettoyage automatique de CrowdSec (db_config.flush) ne supprime que les alertes : les décisions expirées des blocklists s'accumulent (jusqu'à des centaines de milliers), ralentissent la base, et les bouncers finissent par ne plus recevoir la liste des bans à temps. Une fois par heure, les décisions expirées depuis plus d'une heure sont supprimées dans le conteneur indiqué (via le socket Docker, sans mot de passe). Les détections locales et les bans manuels (crowdsec, cscli) ne sont jamais supprimés.</p>
+            <div class="conn-grid"><div class="field"><label for="cnDb">Conteneur PostgreSQL de CrowdSec</label><input id="cnDb" spellcheck="false" autocomplete="off" placeholder="crowdsec-db"><small class="cn-src" data-src="DB_CONTAINER"></small></div></div>
+            <small id="cnDbStatus" class="muted"></small>
+          </div>
           <div class="field" style="margin-top:14px"><span class="lbl">URLs de métriques Prometheus (un agent par ligne) <small class="cn-src" data-src="METRICS_URLS"></small></span><div id="cnMetrics" class="cn-metrics"></div><button class="xs" id="cnAddM" type="button">+ Ajouter une source</button></div>
           <div id="cnTest" class="cn-test"></div>
           <div class="toolbar" style="margin-top:12px"><button class="on" id="cnSave">Enregistrer</button><button id="cnTestBtn">Tester</button><button id="cnReset">Revenir aux variables d'environnement</button></div>

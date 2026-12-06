@@ -8,6 +8,7 @@ const C = require('./config');
 const store = require('./store');
 const lapi = require('./lapi');
 const docker = require('./docker');
+const dbflush = require('./dbflush');
 const { bad, httpUrl, isMetadataUrl, redact } = require('./util');
 
 const MASK = '********';
@@ -21,6 +22,7 @@ function view() {
     lapiUrl: C.LAPI_URL, machineId: C.MACHINE_ID, hasPassword: !!C.MACHINE_PASSWORD, hasBouncerKey: !!C.LAPI_BOUNCER_KEY,
     metrics: parseMetrics(C.METRICS_URLS).map(m => ({ name: m.name, url: maskUrl(m.url) })),
     container: C.CROWDSEC_CONTAINER, ddnsInterval: C.DDNS_INTERVAL, statsDays: C.STATS_DAYS,
+    dbContainer: C.DB_CONTAINER, dbFlush: { ...dbflush.health, interval: C.DB_FLUSH_INTERVAL, graceHours: C.DB_FLUSH_GRACE_HOURS, keep: C.DB_FLUSH_KEEP_ORIGINS },
     sources: Object.fromEntries(C.conn.KEYS.map(k => [k, src(k)])),
   };
 }
@@ -46,6 +48,11 @@ function normalize(b) {
   if (b.container !== undefined) {
     if (b.container === null) p.CROWDSEC_CONTAINER = null;
     else { const v = String(b.container).trim(); if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(v)) throw bad('Nom de conteneur invalide'); p.CROWDSEC_CONTAINER = v; }
+  }
+  // Empty string = purge disabled (overrides DB_CONTAINER from the environment); null = back to the environment.
+  if (b.dbContainer !== undefined) {
+    if (b.dbContainer === null) p.DB_CONTAINER = null;
+    else { const v = String(b.dbContainer).trim(); if (v && !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(v)) throw bad('Nom de conteneur invalide'); p.DB_CONTAINER = v; }
   }
   for (const [f, k] of [['ddnsInterval', 'DDNS_INTERVAL'], ['statsDays', 'STATS_DAYS']]) {
     if (b[f] === undefined) continue;
@@ -93,6 +100,8 @@ async function test(b) {
   out.metrics = await testMetrics(parseMetrics(g('METRICS_URLS', C.METRICS_URLS)));
   const name = g('CROWDSEC_CONTAINER', C.CROWDSEC_CONTAINER);
   out.container = { name, ...(await docker.probe(name)) };
+  const db = g('DB_CONTAINER', C.DB_CONTAINER);
+  if (db) out.dbContainer = { name: db, ...(await docker.probe(db)) };
   return out;
 }
 async function save(b) {
@@ -107,6 +116,7 @@ async function save(b) {
   await store.save('connection.json', saved);
   if (lapiChanged || p.LAPI_BOUNCER_KEY !== undefined) { lapi.resetConnection(); lapi.clearCache(); }
   if (p.CROWDSEC_CONTAINER !== undefined) docker.health.at = 0;        // revérifie le nouveau conteneur
+  if (p.DB_CONTAINER !== undefined) dbflush.changed();
   return view();
 }
 module.exports = { view, test, save, _: { normalize, maskUrl } };
