@@ -48,15 +48,23 @@ function validCscliArgs(args) {
 const POD_RE = /^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$/;
 const validPod = p => typeof p === 'string' && POD_RE.test(p);
 
-/* execIn : seuls printenv (interne) et le psql de purge des décisions expirées (dbflush) sont admis. */
+/* execIn: only printenv (internal) and the dbflush psql purge are allowed, with the exact argument
+ * shape built by src/dbflush.js. Any extra option (-c, -f, -o, ...) or a second statement is refused. */
+const PG_IDENT = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,62}$/;
+const PURGE_SQL = /^DELETE FROM decisions WHERE until < now\(\) - interval '\d{1,6} hours'( AND origin NOT IN \('[A-Za-z0-9_.:\/-]{1,64}'(,'[A-Za-z0-9_.:\/-]{1,64}')*\))?;$/;
 function validExecCmd(cmd) {
-  if (!Array.isArray(cmd) || cmd.length < 1 || cmd.length > 32 || !cmd.every(a => typeof a === 'string' && a.length <= 4096 && !a.includes('\0'))) return false;
+  if (!Array.isArray(cmd) || !cmd.every(a => typeof a === 'string' && a.length <= 4096 && !a.includes('\0'))) return false;
   if (cmd.length === 1 && cmd[0] === 'printenv') return true;
-  if (cmd[0] === 'psql') {
-    return cmd.includes('-Atc') && /^DELETE FROM decisions WHERE\b/.test(cmd[cmd.length - 1] || '');
-  }
-  return false;
+  return cmd.length === 9
+    && cmd[0] === 'psql' && cmd[1] === '-U' && PG_IDENT.test(cmd[2])
+    && cmd[3] === '-d' && PG_IDENT.test(cmd[4])
+    && cmd[5] === '-v' && cmd[6] === 'ON_ERROR_STOP=1'
+    && cmd[7] === '-Atc' && PURGE_SQL.test(cmd[8]);
 }
+
+/* Pods the broker may exec into or read the environment of: only the configured database pod
+ * (DB_CONTAINER on the broker container). Everything else in the namespace is refused. */
+const allowedPod = p => typeof p === 'string' && POD_RE.test(p) && !!C.DB_CONTAINER && p === C.DB_CONTAINER;
 
 /* readFile : uniquement sous /etc/crowdsec (les YAML d'items du hub lus par l'interface). */
 const validPath = p => typeof p === 'string' && p.startsWith('/etc/crowdsec/')
@@ -106,13 +114,13 @@ async function route(req, res) {
       return send(res, 200, { stdout: r.stdout.toString('utf8'), stderr: r.stderr.toString('utf8'), exitCode: r.exitCode });
     }
     if (url.pathname === '/run') {
-      if (!validPod(b.pod) || !validExecCmd(b.cmd)) { audit('refus exec', redact(String((b.cmd || [])[0] || '?')).slice(0, 40)); return send(res, 403, { error: 'Exécution refusée par le broker' }); }
+      if (!allowedPod(b.pod) || !validExecCmd(b.cmd)) { audit('refus exec', redact(String((b.cmd || [])[0] || '?')).slice(0, 40)); return send(res, 403, { error: 'Exécution refusée par le broker' }); }
       const r = await k8s.execIn(b.pod, b.cmd, { timeout: clTimeout(b.timeout) });
       audit('exec', redact(String(b.cmd[0])).slice(0, 40));
       return send(res, 200, r);
     }
     if (url.pathname === '/container-env') {
-      if (!validPod(b.pod)) return send(res, 403, { error: 'Pod refusé par le broker' });
+      if (!allowedPod(b.pod)) { audit('refus container-env', redact(String(b.pod || '')).slice(0, 80)); return send(res, 403, { error: 'Pod refusé par le broker' }); }
       return send(res, 200, { env: await k8s.containerEnv(b.pod) });
     }
     if (url.pathname === '/read-file') {
@@ -144,4 +152,4 @@ function start() {
 
 if (require.main === module) start();
 
-module.exports = { start, validCscliArgs, validExecCmd, validPath, validPod };
+module.exports = { start, validCscliArgs, validExecCmd, validPath, validPod, allowedPod };

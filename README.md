@@ -245,6 +245,7 @@ Set `serviceAccountName: crowdsec-ui` on the UI pod. The CrowdSec pod is found b
 - `cscli` runs in the first ready matching pod, in container `crowdsec`, `crowdsec-lapi` or `lapi` (detected automatically; `CROWDSEC_K8S_CONTAINER` overrides it, `CROWDSEC_POD` pins a pod name).
 - *Restart CrowdSec* deletes the pod: its Deployment or StatefulSet recreates it, and the UI waits until a new pod is ready.
 - `DB_CONTAINER` is a pod name instead of a Docker container name.
+- With the broker, set `DB_CONTAINER` on the **broker** container too: it is the only pod the broker will exec into (`psql` purge) or read the environment of; any other pod is refused.
 - The LAPI must accept deletions from the pod network: add the pod CIDR to `api.server.trusted_ips` (for k3s, `10.42.0.0/16`), otherwise the 403 fallback runs `cscli` in the pod.
 
 ---
