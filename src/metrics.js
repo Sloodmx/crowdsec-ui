@@ -27,7 +27,7 @@ async function fetchMetrics() {
   return {
     sources: await Promise.all(sources().map(async s => {
       try {
-        const r = await fetch(s.url, { headers: { 'User-Agent': C.UA }, signal: AbortSignal.timeout(5000) });
+        const r = await fetch(s.url, { headers: { 'User-Agent': C.UA }, redirect: 'error', signal: AbortSignal.timeout(5000) });
         if (!r.ok) throw new Error('HTTP ' + r.status);
         return { name: s.name, samples: parseProm(await readLimited(r, 20 * 1048576)) };
       } catch (e) { return { name: s.name, error: redact(e.cause?.code || e.message) }; }

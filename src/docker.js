@@ -34,7 +34,7 @@ function dk(method, p, body, timeout = 60000) {
 
 const socketExists = () => fs.existsSync(C.DOCKER_SOCKET);
 const needSocket = () => { if (!socketExists()) throw bad('Socket Docker introuvable', 503); };
-const cpath = suffix => `/containers/${encodeURIComponent(C.CROWDSEC_CONTAINER)}${suffix}`;
+const cpath = suffix => { guard(C.CROWDSEC_CONTAINER); return `/containers/${encodeURIComponent(C.CROWDSEC_CONTAINER)}${suffix}`; };
 
 /**
  * Démultiplexe un flux Docker (Tty:false) : trames [type(1) 0 0 0 taille(4, big-endian)] + données.
@@ -70,7 +70,12 @@ const pause = ms => new Promise(r => setTimeout(r, ms));
 /** Crée et lance un exec cscli ; renvoie { body (Buffer brut), exitCode }. */
 function execRaw(args, tty, timeout) { return execSlot(() => execRawNow(args, tty, timeout)); }
 function execRawNow(args, tty, timeout) { return execCmd(C.CROWDSEC_CONTAINER, ['cscli', ...args], tty, timeout); }
+/** Refuses any container outside ALLOWED_CONTAINERS, including values saved in connection.json before this check existed. */
+function guard(container) {
+  if (!C.conn.allowed(container)) throw bad(`Conteneur "${container}" non autorisé (ALLOWED_CONTAINERS)`, 403);
+}
 async function execCmd(container, cmd, tty, timeout) {
+  guard(container);
   const c = await dk('POST', `/containers/${encodeURIComponent(container)}/exec`, { AttachStdout: true, AttachStderr: true, Tty: tty, Cmd: cmd }, timeout);
   if (c.code === 404) throw new Error(`Conteneur "${container}" introuvable (HTTP 404)`);
   if (c.code === 409) throw new Error(`Conteneur "${container}" arrêté`);
@@ -134,6 +139,7 @@ async function execIn(container, cmd, { timeout = 60000 } = {}) {
 /** Container environment as an object (Config.Env), or null if the container does not exist. */
 async function containerEnv(container) {
   needSocket();
+  guard(container);
   const r = await dk('GET', `/containers/${encodeURIComponent(container)}/json`, null, 10000);
   if (r.code === 404) return null;
   if (r.code !== 200) throw new Error(`Docker inspect ${container}: HTTP ${r.code}`);
@@ -208,6 +214,7 @@ async function check() {
 /** Vérifie qu'un conteneur existe et tourne (test du nom choisi dans Paramètres). */
 async function probe(name) {
   if (!socketExists()) return { ok: false, code: 'socket', error: 'Socket Docker introuvable' };
+  if (!C.conn.allowed(name)) return { ok: false, code: 'denied', error: 'non autorisé (ALLOWED_CONTAINERS)' };
   try {
     const r = await dk('GET', `/containers/${encodeURIComponent(name)}/json`, null, 5000);
     if (r.code === 404) return { ok: false, code: 'missing', error: 'introuvable' };

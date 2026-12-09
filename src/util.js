@@ -46,7 +46,11 @@ function isTooBroad(v) {
 /** URL pointant vers un service de métadonnées cloud (SSRF) : 169.254.0.0/16, fd00:ec2::254, noms connus. */
 function isMetadataUrl(u) {
   try {
-    const h = new URL(String(u)).hostname.replace(/^\[|\]$/g, '').toLowerCase();
+    let h = new URL(String(u)).hostname.replace(/^\[|\]$/g, '').toLowerCase();
+    // IPv4-mapped IPv6 (::ffff:a9fe:a9fe or ::ffff:169.254.x.x) reaches the same IPv4 host: check the IPv4 form.
+    const m = h.match(/^(?:0{0,4}:){0,4}:?:ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/);
+    if (m) { const a = parseInt(m[1], 16), b = parseInt(m[2], 16); h = [a >> 8, a & 255, b >> 8, b & 255].join('.'); }
+    else h = h.replace(/^(?:0{0,4}:){0,4}:?:ffff:(\d+\.\d+\.\d+\.\d+)$/, '$1');
     return /^169\.254\./.test(h) || /^fe80:/i.test(h) || h === 'fd00:ec2::254' || h === '100.100.100.200' ||
       h === 'metadata.google.internal' || h === 'metadata' || h.endsWith('.metadata.google.internal');
   } catch { return true; }
@@ -64,7 +68,8 @@ function redact(s) {
   return String(s ?? '')
     .replace(/(Bearer\s+)[\w.\-~+/=]+/gi, '$1***')
     .replace(/([?&](?:token|key|apikey|api_key|password|secret|auth)=)[^&\s"']+/gi, '$1***')
-    .replace(/("(?:password|token|key)"\s*:\s*")[^"]*/gi, '$1***')
+    .replace(/("(?:password|pass|passwd|machine_password|token|key|api_?key|apikey|secret)"\s*:\s*")[^"]*/gi, '$1***')
+    .replace(/\b((?:password|passwd|pass|token|secret|api[_-]?key|x-api-key|x-gotify-key)\s*[:=]\s*)(?!\*\*\*)[^\s,;"'&]+/gi, '$1***')
     .replace(/(\/\/)[^/@\s:]+:[^/@\s]+@/g, '$1***:***@');
 }
 

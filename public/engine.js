@@ -442,7 +442,7 @@ function renderHub(L) {
     <div class="card-head"><h3>${IC.hub} ${t('Hub CrowdSec')}</h3><span class="tx-muted eg-sub">${fmt(nInst)} ${t('installés')} · ${fmt(items.length)} ${t('éléments')}</span>
       <div class="ml-auto eg-actions"><button class="xs w" data-eg="hubupdate">${IC.upd} ${t('Mettre à jour l\'index')}</button>
       <button class="xs on w" data-eg="hubupall" ${nUpd ? '' : 'disabled'}>${t('Tout mettre à niveau')}${nUpd ? ` <span class="eg-badge">${fmt(nUpd)}</span>` : ''}</button></div></div>
-    <div class="eg-tabs" role="tablist" aria-label="${t('Type d\'élément')}">${types.map(ty => `<button role="tab" id="egTab-${esc(ty)}" aria-controls="egHubPanel" aria-selected="${ty === HS.type}" tabindex="${ty === HS.type ? 0 : -1}" data-eg="hubtab" data-v="${esc(ty)}">${t(TYPE_LBL[ty] || ty)} <span class="eg-badge" data-tc="${esc(ty)}"></span></button>`).join('')}</div>
+    <div class="eg-tabs" role="tablist" aria-label="${t('Type d\'élément')}">${types.map(ty => `<button role="tab" id="egTab-${esc(ty)}" aria-controls="egHubPanel" aria-selected="${ty === HS.type}" tabindex="${ty === HS.type ? 0 : -1}" data-eg="hubtab" data-v="${esc(ty)}">${esc(t(TYPE_LBL[ty] || ty))} <span class="eg-badge" data-tc="${esc(ty)}"></span></button>`).join('')}</div>
     <div id="egHubPanel" role="tabpanel" aria-labelledby="egTab-${esc(HS.type)}">
       <div class="toolbar eg-hub-tools">
         <div class="field grow eg-search"><label for="egHubQ" class="eg-sr">${t('Rechercher')}</label>${IC.search}<input id="egHubQ" type="search" value="${esc(HS.q)}" placeholder="${t('Rechercher un élément…')}" autocomplete="off" spellcheck="false"></div>
