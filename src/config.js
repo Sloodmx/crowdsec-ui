@@ -27,6 +27,11 @@ const ENV_CONN = {
   DB_CONTAINER: env.DB_CONTAINER || '',
   DB_FLUSH_INTERVAL: num(env.DB_FLUSH_INTERVAL, 3600, 300, 86400),
 };
+/* Containers the UI may exec into, inspect or restart through the Docker socket. A UI admin can only pick
+ * names from this list, so a stolen session cannot turn the socket against unrelated containers.
+ * Default: the CrowdSec and database containers named in the environment; extend with ALLOWED_CONTAINERS. */
+const ALLOWED_CONTAINERS = new Set([ENV_CONN.CROWDSEC_CONTAINER, ENV_CONN.DB_CONTAINER,
+  ...String(env.ALLOWED_CONTAINERS || '').split(',').map(s => s.trim())].filter(Boolean));
 const CONN_FILE = path.join(env.DATA_DIR || '/data', 'connection.json');
 let UI_CONN = {};
 try { const j = JSON.parse(fs.readFileSync(CONN_FILE, 'utf8')); if (j && typeof j === 'object') for (const k of CONN_KEYS) if (typeof j[k] === 'string') UI_CONN[k] = j[k]; } catch {}
@@ -52,6 +57,7 @@ const C = {
   MAP_SERVER_NAME: env.MAP_SERVER_NAME || '',
 
   // Sécurité (v2.2)
+  COOKIE_SECURE: env.COOKIE_SECURE === 'true',                   // force the Secure cookie flag (HTTPS proxy without TRUST_PROXY)
   TRUST_PROXY: env.TRUST_PROXY === 'true',                       // lire l'IP client dans X-Forwarded-For (dernier saut)
   ALLOWED_HOSTS: (env.ALLOWED_HOSTS || '').split(',').map(s => s.trim().toLowerCase()).filter(Boolean),
   GEOIP_LOOKUP: env.GEOIP_LOOKUP !== 'false',                    // géolocalisation ipwho.is des IP inconnues
@@ -87,5 +93,7 @@ C.conn = Object.freeze({
   envValue: k => ENV_CONN[k],
   set(patch) { const next = { ...UI_CONN }; for (const [k, v] of Object.entries(patch)) { if (!CONN_KEYS.includes(k)) continue; if (v === null) delete next[k]; else next[k] = String(v); } UI_CONN = next; return { ...UI_CONN }; },
   saved: () => ({ ...UI_CONN }),
+  allowed: name => ALLOWED_CONTAINERS.has(String(name || '')),
+  allowedList: () => [...ALLOWED_CONTAINERS],
 });
 module.exports = Object.freeze(C);

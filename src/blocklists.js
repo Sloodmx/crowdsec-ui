@@ -86,7 +86,7 @@ async function aipFetch() {
 /** Valeurs bannies dans le LAPI (clé bouncer), en ignorant éventuellement nos propres imports. null si indisponible. */
 async function lapiBanned(skipImport) {
   if (!C.LAPI_BOUNCER_KEY) return null;
-  const r = await fetch(C.LAPI_URL + '/v1/decisions', { headers: { 'X-Api-Key': C.LAPI_BOUNCER_KEY, 'User-Agent': C.UA }, signal: AbortSignal.timeout(120000) });
+  const r = await fetch(C.LAPI_URL + '/v1/decisions', { headers: { 'X-Api-Key': C.LAPI_BOUNCER_KEY, 'User-Agent': C.UA }, redirect: 'error', signal: AbortSignal.timeout(120000) });
   if (!r.ok) throw new Error('HTTP ' + r.status);
   const out = new Set();
   for (const d of JSON.parse(await readLimited(r, 200 * 1048576)) || []) if (!skipImport || d.origin !== 'blocklist-import') out.add(d.value);
@@ -94,7 +94,7 @@ async function lapiBanned(skipImport) {
 }
 async function feedValues(f) {
   if (f.api) return aipFetch();
-  const r = await fetch(f.url, { signal: AbortSignal.timeout(60000), headers: { 'User-Agent': 'crowdsec-ui' } });
+  const r = await fetch(f.url, { redirect: 'error', signal: AbortSignal.timeout(60000), headers: { 'User-Agent': 'crowdsec-ui' } });
   if (!r.ok) throw new Error('HTTP ' + r.status);
   return [...new Set(parseFeed(await readLimited(r, C.FEED_MAX_BYTES), f))];
 }

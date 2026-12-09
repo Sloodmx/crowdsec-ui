@@ -254,12 +254,14 @@ All settings are environment variables. Only the LAPI credentials are mandatory.
 | `TZ` | (UTC) | Time zone of the server, used for the weekly report schedule. |
 | `DDNS_INTERVAL` ⚙ | `300` | Seconds between DNS re-resolutions (minimum 30). |
 | `DB_CONTAINER` ⚙ | *(empty)* | CrowdSec PostgreSQL container name (can also be enabled / disabled in Settings → CrowdSec connection). Only useful if CrowdSec stores its data in an external PostgreSQL database, not with the default SQLite. When set, expired decisions are purged every `DB_FLUSH_INTERVAL` seconds (CrowdSec's `db_config.flush` only prunes alerts, so expired blocklist decisions pile up and slow down bouncers). Uses the Docker socket and the container's local trust, no password needed. |
+| `ALLOWED_CONTAINERS` | *(empty)* | Extra container names (comma-separated) the UI may exec into, inspect or restart through the Docker socket. `CROWDSEC_CONTAINER` and `DB_CONTAINER` from the environment are always allowed. A container chosen in Settings must be in this list, so a stolen admin session cannot target unrelated containers. **Upgrade note:** if you set the CrowdSec or database container only in Settings, add it here. |
 | `DB_FLUSH_INTERVAL` ⚙ | `3600` | Seconds between purges (300 to 86400). One hour is recommended: frequent enough to keep the table small, rare enough to cost nothing. |
 | `DB_FLUSH_GRACE_HOURS` | `1` | Only decisions expired for more than this many hours are removed. |
 | `DB_FLUSH_KEEP_ORIGINS` | `crowdsec,cscli` | Decision origins never purged (local detections and manual bans keep their full history). |
 | `MAP_SERVER_LAT` / `MAP_SERVER_LON` | auto | Force the server position on the map. |
 | `MAP_SERVER_NAME` | auto | Server name shown in the map tooltip. |
 | `TRUST_PROXY` | `false` | Set to `true` behind a reverse proxy: the client IP (rate limiting, audit, self-ban protection) is read from the last `X-Forwarded-For` hop. |
+| `COOKIE_SECURE` | `false` | Always set the `Secure` flag on the session cookie (use it behind an HTTPS proxy when `TRUST_PROXY` is not set). |
 | `ALLOWED_HOSTS` | (any) | Comma-separated list of accepted `Host` headers, e.g. `crowdsec.example.com,192.168.0.10`. Blocks DNS-rebinding attacks. |
 | `GEOIP_LOOKUP` | `true` | Set to `false` to never send unknown IPs to `ipwho.is` for country / AS lookup. |
 | `FEED_MAX_BYTES` | `26214400` | Maximum size of a downloaded blocklist (25 MB). |
@@ -551,6 +553,7 @@ The container runs with `cap_drop: ALL`, so it can only write to a `./data` fold
 
 | Version | Highlights |
 |---|---|
+| 3.11.0 | Security hardening: Docker actions limited to `ALLOWED_CONTAINERS`, outbound requests no longer follow redirects, per-account login lockout that also counts in-flight attempts, IPv4-mapped metadata URLs blocked, wider secret masking, `COOKIE_SECURE` option |
 | 3.10.3 | The refresh button waits for fresh LAPI data instead of returning the server cache |
 | 3.10 | Optional hourly purge of expired decisions in an external PostgreSQL database (`DB_CONTAINER`, toggle in Settings → CrowdSec connection) |
 | 3.9 | Metrics follow the selected period (counter snapshots every 5 minutes) |
