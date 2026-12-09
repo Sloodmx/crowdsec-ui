@@ -109,7 +109,7 @@ function ccOf(cn) {
   _ccCache.set(key, code); return code;
 }
 const cname = cn => { const c = ccOf(cn); if (!c) return cn ? String(cn) : '-'; try { return dn()?.of(c) || c; } catch { return c; } };
-const flagImg = cn => { const c = ccOf(cn); if (!c) return `<span title="${t('Pays inconnu')}" aria-hidden="true">🌐</span>`; return `<img src="https://flagcdn.com/w20/${c.toLowerCase()}.png" alt="${c}" title="${esc(cname(cn))}" width="20" height="15" loading="lazy" decoding="async" referrerpolicy="no-referrer">`; };
+const flagImg = cn => { const c = ccOf(cn); if (!c) return `<span title="${t('Pays inconnu')}" aria-hidden="true" class="unk-cc">-</span>`; return `<img src="https://flagcdn.com/w20/${c.toLowerCase()}.png" alt="${c}" title="${esc(cname(cn))}" width="20" height="15" loading="lazy" decoding="async" referrerpolicy="no-referrer">`; };
 const cc = cn => { const c = ccOf(cn); if (!c) return esc(cn) || '-'; return `<span class="cc">${flagImg(c)}${esc(cname(cn))}</span>`; };
 const dtag = d => `<span class="badge ${esc(String(d.type || '').toLowerCase())}">${esc(d.type || '?')}</span>`;
 const okBadge = err => (err ? `<span class="badge err" title="${esc(err)}">${t('erreur')}</span>` : '<span class="badge ok">OK</span>');
@@ -323,7 +323,7 @@ function renderActivity() {
   const lbl = i => { const d = new Date(b0 + i * step); return gran === 'h' ? d.toLocaleString(DTL(), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString(DTL(), { month: 'short', day: '2-digit' }); };
   const every = Math.max(1, Math.ceil(N / Math.floor((W - L) / (gran === 'h' ? 90 : 70))));
   const xl = i => { const d = new Date(b0 + i * step); return gran === 'h' ? (d.getHours() === 0 ? d.toLocaleDateString(DTL(), { month: 'short', day: '2-digit' }) : d.toLocaleTimeString(DTL(), { hour: '2-digit', minute: '2-digit' })) : lbl(i); };
-  let svg = `<svg class="act-svg" viewBox="0 0 ${W} ${H}" width="100%" height="${H}" role="img" aria-label="${esc(t(ACT_METRICS[M].l))}"><defs>${cats.map((c, k) => `<linearGradient id="actg${k}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${COL[c]}" stop-opacity=".95"/><stop offset="1" stop-color="${COL[c]}" stop-opacity=".6"/></linearGradient>`).join('')}</defs>`;
+  let svg = `<svg class="act-svg" viewBox="0 0 ${W} ${H}" width="100%" height="${H}" role="img" aria-label="${esc(t(ACT_METRICS[M].l))}"><defs>${cats.map((c, k) => `<linearGradient id="actg${k}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${COL[c]}" stop-opacity=".85"/><stop offset="1" stop-color="${COL[c]}" stop-opacity=".85"/></linearGradient>`).join('')}</defs>`;
   for (const v of [0, top / 2, top]) svg += `<line class="act-grid${v ? '' : ' base'}" x1="${L}" x2="${W - R}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}"/><text class="act-yl" x="${L - 8}" y="${(y(v) + 4).toFixed(1)}" text-anchor="end">${kfmtAxis(v)}</text>`;
   stacks.forEach((s, i) => {
     const x = L + i * cw + (cw - bw) / 2; let acc = 0;
@@ -1855,7 +1855,7 @@ function stackChart(el, cols, { H = 240, aria = '', unit = 'alertes' } = {}) {
   const W = Math.max(320, Math.round(el.clientWidth || 900)), L = 52, R = 12, T = 14, Bm = 28, cw = (W - L - R) / N, bw = Math.max(2, Math.min(cw * (N > 60 ? .8 : .72), 90));
   const y = v => T + (H - T - Bm) * (1 - v / top), every = Math.max(1, Math.ceil(N / Math.floor((W - L) / 72)));
   const gid = 'scg' + (++STACK_N) + '_';
-  let svg = `<svg class="act-svg" viewBox="0 0 ${W} ${H}" width="100%" height="${H}" role="img" aria-label="${esc(aria)}"><defs>${cats.map((c, k) => `<linearGradient id="${gid}${k}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${COL[c]}" stop-opacity=".95"/><stop offset="1" stop-color="${COL[c]}" stop-opacity=".6"/></linearGradient>`).join('')}</defs>`;
+  let svg = `<svg class="act-svg" viewBox="0 0 ${W} ${H}" width="100%" height="${H}" role="img" aria-label="${esc(aria)}"><defs>${cats.map((c, k) => `<linearGradient id="${gid}${k}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${COL[c]}" stop-opacity=".85"/><stop offset="1" stop-color="${COL[c]}" stop-opacity=".85"/></linearGradient>`).join('')}</defs>`;
   for (const v of [0, top / 2, top]) svg += `<line class="act-grid${v ? '' : ' base'}" x1="${L}" x2="${W - R}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}"/><text class="act-yl" x="${L - 8}" y="${(y(v) + 4).toFixed(1)}" text-anchor="end">${kfmtAxis(v)}</text>`;
   stacks.forEach((s, i) => {
     const x = L + i * cw + (cw - bw) / 2; let acc = 0; const last = s.findLastIndex(z => z);
