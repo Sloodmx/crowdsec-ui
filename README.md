@@ -348,11 +348,11 @@ The sidebar health panel shows how long the last full LAPI load took.
 
 ## Security
 
-A full security audit was done for v2.2.0 and every major release since. See **[SECURITY.md](SECURITY.md)** for the threat model, the findings and their fixes, the accepted risks, a hardening checklist and how to report a vulnerability.
+A full security audit was done for v2.2.0 and every major release since, the latest one for v3.11.0. See **[SECURITY.md](SECURITY.md)** for the threat model, the findings and their fixes, the accepted risks, a hardening checklist and how to report a vulnerability.
 
 In short:
 
-- **Authentication:** the login page creates a session stored in an `HttpOnly`, `SameSite=Strict` cookie (`Secure` over HTTPS). Sessions end after 12 h of inactivity or 24 h, or last up to 30 days with *Remember me*. Credentials are compared in constant time. A client IP is blocked for 10 minutes after 20 failed attempts, and logins, logouts and failures are written to the audit log.
+- **Authentication:** the login page creates a session stored in an `HttpOnly`, `SameSite=Strict` cookie (`Secure` over HTTPS). Sessions end after 12 h of inactivity or 24 h, or last up to 30 days with *Remember me*. Credentials are compared in constant time. Login attempts are limited per client IP **and** per account: 20 failures lock them for 10 minutes, attempts still in progress count toward the limit, and a successful login only clears the counter of that account. Logins, logouts and failures are written to the audit log.
 - **Roles:** admin, or read-only (viewer account or `READ_ONLY=true`). Read-only users cannot change anything, cannot use CTI tokens, and never see secrets.
 - **Scripts:** API calls can authenticate with HTTP Basic (`curl -u user:pass`); the browser never shows the native login pop-up.
 - **CSRF protection:** every write request must carry the header `X-Requested-With: crowdsec-ui`. The UI sends it automatically. For scripts:
@@ -362,7 +362,9 @@ In short:
   ```
 - **Safe bans:** ranges broader than /8 (IPv4) or /32 (IPv6) are refused, and banning a range that contains your own IP needs an explicit confirmation (`"force": true` through the API).
 - **No third-party scripts:** D3 is bundled and TopoJSON is decoded by a small local module, so the Content-Security-Policy allows scripts from `'self'` only, with no inline handlers.
-- **Secrets:** the machine password, bouncer key, CTI key, notification tokens, custom header values and credentials inside metrics URLs are never returned to the browser, and are masked in logs and errors. State files are written with mode `600`.
+- **Secrets:** the machine password, bouncer key, CTI key, notification tokens, custom header values and credentials inside metrics URLs are never returned to the browser, and are masked in logs and errors (`password: x`, `apiKey`, `X-Api-Key` and similar forms included). State files are written with mode `600`.
+- **Docker socket scope:** the UI only execs into, inspects or restarts the containers named in `CROWDSEC_CONTAINER`, `DB_CONTAINER` and `ALLOWED_CONTAINERS`. A container picked in *Settings* must be in that list, so a stolen admin session cannot use the socket against unrelated containers.
+- **Outbound requests:** the LAPI, metrics, blocklist feeds, notifications and the connection test never follow HTTP redirects, and cloud metadata addresses (including IPv4-mapped IPv6 forms) are refused.
 - **Container:** the provided `docker-compose.yml` runs with a read-only filesystem, `no-new-privileges` and no Linux capabilities.
 
 > Mounting the Docker socket gives the container root-equivalent access to the host. Only expose the UI to trusted users, and use `READ_ONLY=true` or a read-only account where writes are not needed.
@@ -494,6 +496,10 @@ The LAPI was reached, but it rejected the credentials. Check, in order:
 
 ### Allowlist actions or Security Engine pages fail / "Docker socket not found"
 Mount `/var/run/docker.sock`, make sure `CROWDSEC_CONTAINER` matches the actual container name, and run the UI on the same host as the LAPI.
+
+### "Container not allowed (ALLOWED_CONTAINERS)" after upgrading to 3.11
+
+Since v3.11.0 the UI only acts on allowed containers. If you chose the CrowdSec or database container in *Settings* instead of the environment, add it to `ALLOWED_CONTAINERS` (for example `ALLOWED_CONTAINERS=crowdsec-db`) and restart the UI. The startup log prints a `SECURITY WARNING` naming the container that is refused.
 
 ### Unban or delete fails with `LAPI 403: access forbidden from this IP`
 CrowdSec only lets a machine delete decisions and alerts from `127.0.0.1` or an address listed in `api.server.trusted_ips`. The UI runs in its own container, so the LAPI sees it with the Docker gateway IP (for example `172.20.0.1`).
