@@ -1035,3 +1035,20 @@ body.ro .ro-only{display:block}
 .bl-lvf{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;margin-top:auto;font-size:12px;color:var(--tx)}
 .bl-note{margin:8px 0 4px}
 .badge.warn{background:rgba(245,158,11,.15);color:#d97706}
+
+/* =====================================================================
+   12. SOBER OVERRIDES (v3.12)
+   Numbers carry the cards: no decorative icon tiles, no gradients, no glow.
+   ===================================================================== */
+.kpi-icon{display:none}
+.kpi{gap:0}
+.kpis .kpi{gap:6px}
+.kpis .sk-box{display:none}
+.kpi-label{font-size:12.5px;font-weight:500}
+.kpis .kpi-value{font-size:28px;font-weight:650;letter-spacing:-.025em}
+.c h3 svg,.c h3>span[data-ico]{display:none}
+.brand-mark{background:var(--surface-2);color:var(--tx-strong);box-shadow:inset 0 0 0 1px var(--border-strong)}
+.login-body,[data-th=light] .login-body{background:var(--bg)}
+:root{--glow:none}
+.unk-cc{display:inline-block;width:20px;text-align:center;color:var(--mu)}
+.facets-h>span[data-ico],.range-lbl>span[data-ico]{display:none}
