@@ -238,7 +238,9 @@ subjects:
     namespace: crowdsec
 ```
 
-Set `serviceAccountName: crowdsec-ui` on the UI pod. The CrowdSec pod is found by label (`CROWDSEC_LABEL_SELECTOR`, default `k8s-app=crowdsec,type=lapi`), so the name can change when the pod is recreated:
+Set `serviceAccountName: crowdsec-ui` on the UI pod. The CrowdSec pod is found by label (`CROWDSEC_LABEL_SELECTOR`, default `k8s-app=crowdsec,type=lapi`), so the name can change when the pod is recreated.
+
+**Recommended: cscli broker sidecar.** `pods/exec` is effectively a shell in the CrowdSec pod, so a softer option is to keep those rights out of the UI container entirely: run the same image as a second container in the pod (`command: ["node", "src/broker.js"]`), mount the service-account token **only in that container** (projected volume; `automountServiceAccountToken: false` on the pod, nothing mounted in the UI container), and point the UI at it with `BROKER_URL=http://127.0.0.1:3100` and a shared `BROKER_TOKEN` secret. The broker binds localhost only, authenticates with the token, and enforces a strict allowlist — only the `cscli` families the UI uses (`machines`, `bouncers`, `hub`, `collections`, `parsers`, `scenarios`, `postoverflows`, `contexts`, `appsec-configs`, `appsec-rules`, `simulation`, `console`, `capi`, `metrics`, `decisions`, `allowlists`, `version`), no `--config`/`--dsn` redirection, file reads only under `/etc/crowdsec/`, pod execs only for `printenv` or the decisions-purge `psql` — and audit-logs every call (subcommand and exit code, never arguments). A compromised UI can then only request those allowlisted operations on the CrowdSec pod: no arbitrary command, no access to other pods, and the Health panel shows `kubernetes-broker` as backend. The broker shares the pod's service account (Kubernetes service accounts are pod-scoped), so container-level separation relies on the token volume being mounted only in the broker container, plus a different `runAsUser` and dropped capabilities there.
 
 - `cscli` runs in the first ready matching pod, in container `crowdsec`, `crowdsec-lapi` or `lapi` (detected automatically; `CROWDSEC_K8S_CONTAINER` overrides it, `CROWDSEC_POD` pins a pod name).
 - *Restart CrowdSec* deletes the pod: its Deployment or StatefulSet recreates it, and the UI waits until a new pod is ready.
@@ -300,6 +302,8 @@ All settings are environment variables. Only the LAPI credentials are mandatory.
 | `CROWDSEC_LABEL_SELECTOR` | `k8s-app=crowdsec,type=lapi` | Label selector of the CrowdSec pod. |
 | `CROWDSEC_K8S_CONTAINER` | (auto) | Container inside the pod; `crowdsec`, `crowdsec-lapi` and `lapi` are detected automatically. |
 | `K8S_TIMEOUT` | `60000` | Timeout in milliseconds for `cscli` commands in Kubernetes. |
+| `BROKER_URL` | (none) | URL of the cscli broker sidecar (e.g. `http://127.0.0.1:3100`). When set, the UI holds no Kubernetes credentials and every `cscli` call goes through the broker's allowlist. |
+| `BROKER_TOKEN` | (none) | Shared secret authenticating the UI to the broker (min. 16 characters). Also required by the broker itself. |
 | `DATA_DIR` | `/data` | Where state files are stored. |
 | `AUDIT_FILE` | (none) | Path of the audit log, e.g. `/data/audit.log`. |
 | `STATS_DAYS` ⚙ | `365` | Days of daily statistics to keep (long-term history, site history, weekly reports). |

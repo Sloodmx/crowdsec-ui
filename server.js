@@ -174,7 +174,7 @@ async function health(ro) {
   return {
     ok: 1, ro, version: VERSION,
     lapi: { ...lapi.health },
-    docker: { ...d, socket: runtime.socketExists(), backend: C.K8S ? 'kubernetes' : 'docker' },
+    docker: { ...d, socket: runtime.socketExists(), backend: C.BROKER_URL ? 'kubernetes-broker' : (C.K8S ? 'kubernetes' : 'docker') },
     stats: { ...stats.health },
     ddns: { ...allowlists.health },
     blocklists: { running: blocklists.isRunning(), last: bv ? bv.at : 0, errors: bv ? bv.errors : 0 },

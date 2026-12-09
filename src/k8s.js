@@ -301,4 +301,4 @@ async function probe(name) {
   } catch (e) { return { ok: false, error: redact(e.message).slice(0, 120) }; }
 }
 
-module.exports = { cscli, cscliJson, execIn, containerEnv, reload, readFile, socketExists, needSocket, check, probe, health };
+module.exports = { cscli, cscliJson, cscliRaw, execIn, containerEnv, reload, readFile, socketExists, needSocket, check, probe, health };

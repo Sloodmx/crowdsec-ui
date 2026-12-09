@@ -75,6 +75,45 @@ Details worth knowing:
 - Namespace defaults to the service account's namespace
   (`.../serviceaccount/namespace`), override with `K8S_NAMESPACE`.
 
+### Exec broker (hardening)
+
+`pods/exec` is effectively a shell in the CrowdSec pod, and that Role as written
+covers **every pod in the namespace** (LAPI + agents — RBAC cannot scope by
+label, and LAPI pod names change per rollout). To keep that power out of the UI
+container, a broker variant was added and is what runs in production:
+
+- Same image, second container in the UI pod, entrypoint `node src/broker.js`:
+  HTTP server bound to `127.0.0.1:3100`, authenticated by a shared
+  `BROKER_TOKEN`, audit-logging every call as subcommand + exit code (arguments
+  never logged — `machines add` carries a password).
+- The pod's service account (`crowdsec-ui-broker`) holds the exec/delete Role;
+  **only the broker container mounts its projected token**, the pod sets
+  `automountServiceAccountToken: false`, and the UI container mounts no token
+  at all — it cannot call the Kubernetes API. Kubernetes SAs are pod-scoped,
+  so separation is per-container token mounting + a different broker
+  `runAsUser` (1001) with all capabilities dropped, plus `readOnlyRootFilesystem`.
+  Broker `httpGet` probes can't work against a loopback-only bind, so the
+  probes are `exec` probes hitting `127.0.0.1` from inside the container.
+- Allowlist enforced by the broker: `cscli` argv[0] limited to the families the
+  UI uses (`machines`, `bouncers`, `hub`, `collections`, `parsers`, `scenarios`,
+  `postoverflows`, `contexts`, `appsec-configs`, `appsec-rules`, `simulation`,
+  `console`, `capi`, `metrics`, `decisions`, `allowlists`, `version`);
+  `--config`/`-c`/`--dsn` refused anywhere; arbitrary pod exec refused except
+  `printenv` and the decisions-purge `psql … "-Atc", "DELETE FROM decisions …"`;
+  file reads restricted to `/etc/crowdsec/…` with no `..`; pod names validated.
+  Target pod is always the CrowdSec pod resolved by the k8s backend.
+- UI side: `src/broker-client.js` implements the same backend interface over
+  HTTP to `BROKER_URL`; `src/runtime.js` picks it first when `BROKER_URL` is
+  set. Health reports backend `kubernetes-broker`.
+
+Verified against the live cluster (direct broker+client test, then in
+production): positives (`cscli version`, decisions JSON, `readFile`,
+`containerEnv`, `probe`, `reload` ~11 s) all work; negatives return
+`401` (no/wrong token) / `403` (`sh`, `cscli config`, `decisions --config`,
+`exec sh`, `read-file /etc/passwd`). The old UI service account/Role/RoleBinding
+were deleted from the cluster; only `crowdsec-ui-broker` retains
+`pods/exec` + pod `delete`.
+
 ### RBAC gotcha
 
 A WebSocket `pods/exec` upgrade is a **GET** request, so the Role needs
@@ -98,9 +137,13 @@ The UI is deployed in the `crowdsec` namespace at
 (`kubernetes/manifests/crowdsec-ui/`, deployed with
 `./deploy-manifest.sh crowdsec-ui`):
 
-- `rbac.yml.j2` — ServiceAccount/Role/RoleBinding `crowdsec-ui` (rules above).
-- `deployment.yml.j2` — `serviceAccountName: crowdsec-ui`, env `K8S=true`,
-  `K8S_NAMESPACE=crowdsec`, LAPI at
+- `rbac.yml.j2` — ServiceAccount/Role/RoleBinding `crowdsec-ui-broker` (rules
+  above; only the broker sidecar may use them — see *Exec broker*).
+- `deployment.yml.j2` — two containers from the same image: the UI
+  (`BROKER_URL=http://127.0.0.1:3100`, no SA token mounted) and the
+  `cscli-broker` sidecar (`serviceAccountName: crowdsec-ui-broker`,
+  `automountServiceAccountToken: false`, projected token mounted only in the
+  sidecar, `runAsUser: 1001`). LAPI at
   `http://crowdsec-service.crowdsec.svc.cluster.local:8080`.
 - LAPI `trusted_ips` includes the pod CIDR `10.42.0.0/16`
   (`crowdsec_lapi_trusted_ips` → `config.yaml.local`), applied with
@@ -115,11 +158,10 @@ local Gitea registry (Docker was already logged in there):
 
 ```bash
 docker buildx build --platform linux/amd64 --load \
-  -t crowdsec-ui:feat-kubernetes-backend .
-docker tag crowdsec-ui:feat-kubernetes-backend \
-  gitea.mistrali.pw/registry/crowdsec-ui:feat-kubernetes-backend
-docker push gitea.mistrali.pw/registry/crowdsec-ui:feat-kubernetes-backend
-# digest: sha256:419ea4c2dcf45c89e415efee2bddd74c76af161eac8bdc75efe5175e9d472127
+  -t gitea.mistrali.pw/registry/crowdsec-ui:feat-kubernetes-broker .
+docker push gitea.mistrali.pw/registry/crowdsec-ui:feat-kubernetes-broker
+# digest: sha256:1b0938971a7ceaf156e06ee47f4bd8dc71f3966484780591d7ffd8cc6ea24ea9
+# (earlier direct-exec build: :feat-kubernetes-backend, digest sha256:419ea4c2…)
 ```
 
 The Ansible host var `crowdsec_ui_image` points at this image for now; it

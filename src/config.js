@@ -56,6 +56,7 @@ const C = {
   CROWDSEC_LABEL_SELECTOR: env.CROWDSEC_LABEL_SELECTOR || 'k8s-app=crowdsec,type=lapi',
   CROWDSEC_K8S_CONTAINER: env.CROWDSEC_K8S_CONTAINER || '',      // vide = crowdsec / crowdsec-lapi / 1er conteneur
   K8S_TIMEOUT: num(env.K8S_TIMEOUT, 60000, 1000, 600000),
+  BROKER_URL: (env.BROKER_URL || '').replace(/\/+$/, ''),       // broker cscli en sidecar (voir broker.js) : l'UI n'a alors aucun accès à l'API Kubernetes
 
   MAP_SERVER_LAT: optNum(env.MAP_SERVER_LAT),
   MAP_SERVER_LON: optNum(env.MAP_SERVER_LON),
