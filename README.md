@@ -5,7 +5,7 @@ A lightweight, self-hosted web dashboard for [CrowdSec](https://www.crowdsec.net
 It shows your alerts and active decisions, replays attacks on a world map, breaks attacks down per targeted site, keeps a long-term history, sends weekly reports, enriches IPs with CrowdSec CTI reputation, manages your Security Engines (machines, bouncers, Hub, scenarios, simulation, console options), allowlists and dynamic-DNS entries, imports public blocklists, sends notifications, and aggregates Prometheus metrics from several CrowdSec agents.
 
 - **No build step, no dependencies.** The server is plain Node.js (standard library only) and the frontend is vanilla JavaScript.
-- **Single container.** It talks to your CrowdSec Local API (LAPI) as a machine, and to `cscli` through the Docker socket.
+- **Single container.** It talks to your CrowdSec Local API (LAPI) as a machine, and to `cscli` through the Docker socket (or, inside Kubernetes, through the API server's `pods/exec`).
 - **Multi-architecture image.** `linux/amd64` and `linux/arm64` (Raspberry Pi), published to GitHub Container Registry.
 - **Bilingual.** English by default, French available, switchable live from *Settings*. Dark, light and system themes.
 
@@ -88,7 +88,7 @@ It shows your alerts and active decisions, replays attacks on a world map, break
 
 ### Security Engine
 
-These pages run `cscli` inside the CrowdSec container, so they need the Docker socket.
+These pages run `cscli` inside the CrowdSec container, so they need the Docker socket (or `pods/exec` access in Kubernetes).
 
 - **Metrics:** Prometheus metrics from one or several CrowdSec agents, shown per source or combined, for the period selected at the top (1 h, 24 h, 48 h, 7 d, 30 d; *All* = cumulative since CrowdSec started). Counters such as log lines read and parsed, bouncer and machine calls, AppSec requests and scenario overflows are snapshotted every 5 minutes (kept every 5 min for 2 h, hourly for 50 h, daily for 32 days) and the page shows the difference over the period; a CrowdSec restart is handled. Gauges (active decisions, current buckets) always show the current state:
   - summary cards: bouncer API calls, alerts posted by machines (with API calls and heartbeats), AppSec requests and blocks, whitelist hits, log lines read and unparsed, parse success rate and average parsing time, active decisions, alerts;
@@ -103,7 +103,7 @@ These pages run `cscli` inside the CrowdSec container, so they need the Docker s
 - **Hub:** collections, parsers, scenarios, post-overflows, contexts, AppSec configs and rules, with search and status filters (installed, updates, tainted, local, available). Install, upgrade or remove items, update the hub index or upgrade everything. A detail drawer shows the description, labels (behaviour, MITRE ATT&CK, CVE, confidence), references, dependencies and the YAML source.
 - **Scenarios:** installed scenarios with their alert count, recent activity, last alert and simulation switch, including scenarios that only run on remote agents. Each scenario has a sheet with its recent alerts, top countries and IPs.
 - **Simulation & Console:** simulation mode globally or per scenario, and the data shared with the CrowdSec Console (custom, manual, tainted, context, console management).
-- **Restart CrowdSec:** a banner appears when a change needs a restart, and restarts the CrowdSec container in one click through the Docker API. The UI waits until it is running again; a stopped container can be started from the same place.
+- **Restart CrowdSec:** a banner appears when a change needs a restart, and restarts the CrowdSec container in one click through the Docker API (in Kubernetes, the pod is deleted and recreated by its controller). The UI waits until it is running again; a stopped container can be started from the same place.
 
 ### Response
 
@@ -129,7 +129,7 @@ These pages run `cscli` inside the CrowdSec container, so they need the Docker s
 ### Operations
 
 - **Connection settings:** LAPI URL, machine ID and password, LAPI bouncer key, CrowdSec container name, DDNS interval, history retention and Prometheus metrics URLs can be edited in *Settings*. Values saved there override the environment variables and apply without a restart. The LAPI login is tested before saving, and *Test* checks the LAPI, the CrowdSec container and every metrics URL. Lowering the retention asks for confirmation (older history is deleted). Secrets are never sent back to the browser.
-- **Health panel:** LAPI connectivity and response time, Docker / `cscli` access, last statistics collection, DDNS status and blocklist import status.
+- **Health panel:** LAPI connectivity and response time, Docker or Kubernetes / `cscli` access, last statistics collection, DDNS status and blocklist import status.
 - **Read-only mode:** for the whole instance (`READ_ONLY=true`), or for a dedicated viewer account.
 - **Audit log** of every change, in JSON Lines format.
 
@@ -139,7 +139,7 @@ These pages run `cscli` inside the CrowdSec container, so they need the Docker s
 
 - Docker and Docker Compose.
 - A running CrowdSec instance whose LAPI is reachable from the container.
-- For allowlists, DDNS, Security Engines, Hub, Scenarios, Simulation & Console, bouncer effectiveness, *Restart CrowdSec* and the 403 fallback: the UI must run **on the same host as the CrowdSec LAPI container**, with access to the Docker socket (it runs `cscli` through the Docker API).
+- For allowlists, DDNS, Security Engines, Hub, Scenarios, Simulation & Console, bouncer effectiveness, *Restart CrowdSec* and the 403 fallback: the UI must run **on the same host as the CrowdSec LAPI container**, with access to the Docker socket (it runs `cscli` through the Docker API). Inside Kubernetes, no Docker socket is needed: the UI runs `cscli` in the CrowdSec pod through the API server (see [Kubernetes](#kubernetes-in-cluster)).
 - From the browser: Internet access to load the world map data from jsDelivr / unpkg and flag images from flagcdn.com. All JavaScript, including D3, is bundled and served locally.
 - From the server: Internet access to geolocate itself (`ipwho.is`), download blocklists, and query CrowdSec CTI if you use it.
 
@@ -197,6 +197,56 @@ The connection values (LAPI URL, machine, bouncer key, metrics URLs) can also be
 
 ---
 
+## Kubernetes (in-cluster)
+
+The UI also runs inside a Kubernetes cluster (tested on k3s), where there is no Docker socket. `cscli` is then executed in the CrowdSec pod through the API server (`pods/exec`, WebSocket `v5.channel.k8s.io`): no extra binary, no npm dependency, and no `kubectl` in the image. Kubernetes mode is detected automatically (`KUBERNETES_SERVICE_HOST`); set `K8S=true` to force it or `K8S=false` to keep Docker.
+
+The UI pod needs a ServiceAccount allowed to read pods, exec into them, and delete the CrowdSec pod for *Restart CrowdSec*:
+
+```yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: crowdsec-ui
+  namespace: crowdsec
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: crowdsec-ui
+  namespace: crowdsec
+rules:
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list", "delete"]
+  - apiGroups: [""]
+    resources: ["pods/exec"]
+    verbs: ["get", "create"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: crowdsec-ui
+  namespace: crowdsec
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: crowdsec-ui
+subjects:
+  - kind: ServiceAccount
+    name: crowdsec-ui
+    namespace: crowdsec
+```
+
+Set `serviceAccountName: crowdsec-ui` on the UI pod. The CrowdSec pod is found by label (`CROWDSEC_LABEL_SELECTOR`, default `k8s-app=crowdsec,type=lapi`), so the name can change when the pod is recreated:
+
+- `cscli` runs in the first ready matching pod, in container `crowdsec`, `crowdsec-lapi` or `lapi` (detected automatically; `CROWDSEC_K8S_CONTAINER` overrides it, `CROWDSEC_POD` pins a pod name).
+- *Restart CrowdSec* deletes the pod: its Deployment or StatefulSet recreates it, and the UI waits until a new pod is ready.
+- `DB_CONTAINER` is a pod name instead of a Docker container name.
+- The LAPI must accept deletions from the pod network: add the pod CIDR to `api.server.trusted_ips` (for k3s, `10.42.0.0/16`), otherwise the 403 fallback runs `cscli` in the pod.
+
+---
+
 ## Prebuilt Docker image
 
 A GitHub Actions workflow (`.github/workflows/docker.yml`) builds and publishes a multi-architecture image (`linux/amd64` and `linux/arm64`) to GitHub Container Registry.
@@ -242,8 +292,14 @@ All settings are environment variables. Only the LAPI credentials are mandatory.
 | `AUTH_USER` / `AUTH_PASS` | (none) | Admin account for the login page (and HTTP Basic for scripts). If `AUTH_USER` is empty, the UI is unauthenticated. |
 | `READONLY_USER` / `READONLY_PASS` | (none) | Optional read-only account. |
 | `READ_ONLY` | `false` | `true` disables every write action for everyone. |
-| `CROWDSEC_CONTAINER` ⚙ | `crowdsec` | Name of the CrowdSec (LAPI) container used for `cscli`. |
+| `CROWDSEC_CONTAINER` ⚙ | `crowdsec` | Name of the CrowdSec (LAPI) container used for `cscli`. In Kubernetes, a pod name (otherwise the label selector is used). |
 | `DOCKER_SOCKET` | `/var/run/docker.sock` | Path of the Docker socket inside the container. |
+| `K8S` | auto | `true` forces the Kubernetes backend (`pods/exec`), `false` forces Docker. Enabled automatically when `KUBERNETES_SERVICE_HOST` is set. |
+| `K8S_NAMESPACE` | service account namespace | Namespace of the CrowdSec pod. |
+| `CROWDSEC_POD` | (none) | Pin the CrowdSec pod name instead of resolving it through the label selector. |
+| `CROWDSEC_LABEL_SELECTOR` | `k8s-app=crowdsec,type=lapi` | Label selector of the CrowdSec pod. |
+| `CROWDSEC_K8S_CONTAINER` | (auto) | Container inside the pod; `crowdsec`, `crowdsec-lapi` and `lapi` are detected automatically. |
+| `K8S_TIMEOUT` | `60000` | Timeout in milliseconds for `cscli` commands in Kubernetes. |
 | `DATA_DIR` | `/data` | Where state files are stored. |
 | `AUDIT_FILE` | (none) | Path of the audit log, e.g. `/data/audit.log`. |
 | `STATS_DAYS` ⚙ | `365` | Days of daily statistics to keep (long-term history, site history, weekly reports). |
@@ -424,7 +480,9 @@ src/
   util.js            validation, locks, size-capped reads, secret redaction
   store.js           atomic JSON persistence (temp file + fsync + rename, per-file queue)
   lapi.js            LAPI client, alert context extraction, blocklist classification, cache
+  runtime.js         selects the cscli backend (Docker or Kubernetes)
   docker.js          cscli and container restart through the Docker socket
+  k8s.js             cscli, file reads and pod restart through the Kubernetes API (pods/exec)
   engine.js          machines, bouncers (incl. usage metrics), hub, simulation, console
   allowlists.js      allowlists and DDNS
   stats.js           hourly collection of daily statistics (long-term history)
@@ -491,12 +549,12 @@ The LAPI was reached, but it rejected the credentials. Check, in order:
 6. If the LAPI is behind a reverse proxy, the 401 may come from the proxy, not from CrowdSec.
 
 ### Allowlist actions or Security Engine pages fail / "Docker socket not found"
-Mount `/var/run/docker.sock`, make sure `CROWDSEC_CONTAINER` matches the actual container name, and run the UI on the same host as the LAPI.
+Mount `/var/run/docker.sock`, make sure `CROWDSEC_CONTAINER` matches the actual container name, and run the UI on the same host as the LAPI. In Kubernetes, check that the UI's ServiceAccount may `create` `pods/exec` and `get`/`list` pods, and that `CROWDSEC_LABEL_SELECTOR` matches the CrowdSec pod.
 
 ### Unban or delete fails with `LAPI 403: access forbidden from this IP`
 CrowdSec only lets a machine delete decisions and alerts from `127.0.0.1` or an address listed in `api.server.trusted_ips`. The UI runs in its own container, so the LAPI sees it with the Docker gateway IP (for example `172.20.0.1`).
 
-Since v3.4.2 the UI handles this on its own: on a 403, the same deletion runs with `cscli` inside the CrowdSec container. Without the Docker socket, add the UI's Docker network to `/etc/crowdsec/config.yaml` and restart CrowdSec:
+Since v3.4.2 the UI handles this on its own: on a 403, the same deletion runs with `cscli` inside the CrowdSec container. Without the Docker socket, add the UI's network to `/etc/crowdsec/config.yaml` and restart CrowdSec (inside Kubernetes, add the pod CIDR instead, for example `10.42.0.0/16` on k3s):
 
 ```yaml
 api:

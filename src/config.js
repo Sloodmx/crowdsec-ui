@@ -47,6 +47,16 @@ const C = {
 
   DOCKER_SOCKET: env.DOCKER_SOCKET || '/var/run/docker.sock',
 
+  // v3.11 : backend Kubernetes. Quand l'UI tourne dans un pod (k3s = containerd, pas de socket Docker),
+  // cscli est exécuté via l'API du serveur (pods/exec), avec le service account du pod.
+  // Activé automatiquement dans un cluster ; K8S=false force le backend Docker.
+  K8S: env.K8S !== 'false' && (env.K8S === 'true' || !!env.KUBERNETES_SERVICE_HOST),
+  K8S_NAMESPACE: env.K8S_NAMESPACE || '',                        // vide = namespace du service account
+  CROWDSEC_POD: env.CROWDSEC_POD || '',                          // nom de pod explicite (sinon sélecteur)
+  CROWDSEC_LABEL_SELECTOR: env.CROWDSEC_LABEL_SELECTOR || 'k8s-app=crowdsec,type=lapi',
+  CROWDSEC_K8S_CONTAINER: env.CROWDSEC_K8S_CONTAINER || '',      // vide = crowdsec / crowdsec-lapi / 1er conteneur
+  K8S_TIMEOUT: num(env.K8S_TIMEOUT, 60000, 1000, 600000),
+
   MAP_SERVER_LAT: optNum(env.MAP_SERVER_LAT),
   MAP_SERVER_LON: optNum(env.MAP_SERVER_LON),
   MAP_SERVER_NAME: env.MAP_SERVER_NAME || '',

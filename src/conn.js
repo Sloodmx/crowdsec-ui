@@ -7,7 +7,7 @@
 const C = require('./config');
 const store = require('./store');
 const lapi = require('./lapi');
-const docker = require('./docker');
+const runtime = require('./runtime');
 const dbflush = require('./dbflush');
 const { bad, httpUrl, isMetadataUrl, redact } = require('./util');
 
@@ -99,9 +99,9 @@ async function test(b) {
   const out = { lapi: await testLapi(g('LAPI_URL', C.LAPI_URL), g('MACHINE_ID', C.MACHINE_ID), g('MACHINE_PASSWORD', C.MACHINE_PASSWORD)) };
   out.metrics = await testMetrics(parseMetrics(g('METRICS_URLS', C.METRICS_URLS)));
   const name = g('CROWDSEC_CONTAINER', C.CROWDSEC_CONTAINER);
-  out.container = { name, ...(await docker.probe(name)) };
+  out.container = { name, ...(await runtime.probe(name)) };
   const db = g('DB_CONTAINER', C.DB_CONTAINER);
-  if (db) out.dbContainer = { name: db, ...(await docker.probe(db)) };
+  if (db) out.dbContainer = { name: db, ...(await runtime.probe(db)) };
   return out;
 }
 async function save(b) {
@@ -115,7 +115,7 @@ async function save(b) {
   const saved = C.conn.set(p);
   await store.save('connection.json', saved);
   if (lapiChanged || p.LAPI_BOUNCER_KEY !== undefined) { lapi.resetConnection(); lapi.clearCache(); }
-  if (p.CROWDSEC_CONTAINER !== undefined) docker.health.at = 0;        // revérifie le nouveau conteneur
+  if (p.CROWDSEC_CONTAINER !== undefined) runtime.health.at = 0;        // revérifie le nouveau conteneur
   if (p.DB_CONTAINER !== undefined) dbflush.changed();
   return view();
 }
