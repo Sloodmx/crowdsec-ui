@@ -30,9 +30,7 @@
     document.title = t('doc');
     document.querySelectorAll('[data-i]').forEach(el => { el.textContent = t(el.dataset.i); });
     const tg = $('#pwToggle'); tg.setAttribute('aria-label', t(tg.getAttribute('aria-pressed') === 'true' ? 'hide' : 'show'));
-    $('#loginLang').value = lang;
   }
-  $('#loginLang').onchange = e => { lang = e.target.value === 'fr' ? 'fr' : 'en'; ls.set('lang', lang); applyLang(); };
   applyLang();
 
   /* ---------- Form ---------- */
