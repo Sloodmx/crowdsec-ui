@@ -15,7 +15,7 @@ function parseCookies(h) {
   const out = {};
   for (const part of String(h || '').split(';')) {
     const i = part.indexOf('=');
-    if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+    if (i > 0) { const v = part.slice(i + 1).trim(); try { out[part.slice(0, i).trim()] = decodeURIComponent(v); } catch { /* malformed cookie from another app: ignore it */ } }
   }
   return out;
 }

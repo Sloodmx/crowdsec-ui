@@ -16,6 +16,7 @@ function login() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'User-Agent': C.UA },
       body: JSON.stringify({ machine_id: C.MACHINE_ID, password: C.MACHINE_PASSWORD, scenarios: [] }),
+      redirect: 'error',
       signal: AbortSignal.timeout(15000),
     });
     const t = await r.text();
@@ -41,6 +42,7 @@ async function rawLapi(p, method, body, ms = 30000) {
       method,
       headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', 'User-Agent': C.UA },
       body: body ? JSON.stringify(body) : undefined,
+      redirect: 'error',
       signal: AbortSignal.timeout(ms),
     });
     if (r.status === 401) { token = null; continue; }

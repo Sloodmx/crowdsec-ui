@@ -47,12 +47,12 @@ function normalize(b) {
   }
   if (b.container !== undefined) {
     if (b.container === null) p.CROWDSEC_CONTAINER = null;
-    else { const v = String(b.container).trim(); if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(v)) throw bad('Nom de conteneur invalide'); p.CROWDSEC_CONTAINER = v; }
+    else { const v = String(b.container).trim(); if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(v)) throw bad('Nom de conteneur invalide'); if (!C.conn.allowed(v)) throw bad(`Conteneur non autorisé : ajoute-le à ALLOWED_CONTAINERS (${C.conn.allowedList().join(', ')})`); p.CROWDSEC_CONTAINER = v; }
   }
   // Empty string = purge disabled (overrides DB_CONTAINER from the environment); null = back to the environment.
   if (b.dbContainer !== undefined) {
     if (b.dbContainer === null) p.DB_CONTAINER = null;
-    else { const v = String(b.dbContainer).trim(); if (v && !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(v)) throw bad('Nom de conteneur invalide'); p.DB_CONTAINER = v; }
+    else { const v = String(b.dbContainer).trim(); if (v && !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(v)) throw bad('Nom de conteneur invalide'); if (v && !C.conn.allowed(v)) throw bad(`Conteneur non autorisé : ajoute-le à ALLOWED_CONTAINERS (${C.conn.allowedList().join(', ')})`); p.DB_CONTAINER = v; }
   }
   for (const [f, k] of [['ddnsInterval', 'DDNS_INTERVAL'], ['statsDays', 'STATS_DAYS'], ['dbFlushInterval', 'DB_FLUSH_INTERVAL']]) {
     if (b[f] === undefined) continue;
@@ -83,14 +83,14 @@ function normalize(b) {
 async function testLapi(url, id, pw) {
   const t0 = Date.now();
   try {
-    const r = await fetch(url + '/v1/watchers/login', { method: 'POST', headers: { 'Content-Type': 'application/json', 'User-Agent': C.UA }, body: JSON.stringify({ machine_id: id, password: pw, scenarios: [] }), signal: AbortSignal.timeout(8000) });
+    const r = await fetch(url + '/v1/watchers/login', { method: 'POST', headers: { 'Content-Type': 'application/json', 'User-Agent': C.UA }, body: JSON.stringify({ machine_id: id, password: pw, scenarios: [] }), redirect: 'error', signal: AbortSignal.timeout(8000) });
     if (r.ok) return { ok: true, ms: Date.now() - t0 };
     return { ok: false, error: `HTTP ${r.status}` + (r.status === 401 || r.status === 403 ? ' : identifiant ou mot de passe refusé' : '') };
   } catch (e) { return { ok: false, error: redact(e.cause?.code || e.message).slice(0, 160) }; }
 }
 async function testMetrics(list) {
   return Promise.all(list.map(async m => {
-    try { const r = await fetch(m.url, { headers: { 'User-Agent': C.UA }, signal: AbortSignal.timeout(5000) }); const txt = r.ok ? await r.text() : ''; return { name: m.name, ok: r.ok && /cs_|crowdsec/.test(txt), error: r.ok ? (/cs_|crowdsec/.test(txt) ? '' : 'pas de métriques CrowdSec') : 'HTTP ' + r.status }; }
+    try { const r = await fetch(m.url, { headers: { 'User-Agent': C.UA }, redirect: 'error', signal: AbortSignal.timeout(5000) }); const txt = r.ok ? await r.text() : ''; return { name: m.name, ok: r.ok && /cs_|crowdsec/.test(txt), error: r.ok ? (/cs_|crowdsec/.test(txt) ? '' : 'pas de métriques CrowdSec') : 'HTTP ' + r.status }; }
     catch (e) { return { name: m.name, ok: false, error: redact(e.cause?.code || e.message).slice(0, 120) }; }
   }));
 }
