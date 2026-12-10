@@ -39,7 +39,7 @@ try {
 } catch (e) { console.error('public/ introuvable :', e.message); }
 /* Version + anti-cache : index.html référence app.js?v=<empreinte>, donc tout nouveau déploiement
    force le navigateur à recharger les scripts et la feuille de style. */
-const VERSION = '3.10.3';
+const VERSION = '3.11.0';
 /* Pour index.html et login.html : références vers les ressources avec empreinte (?v=…) + version. */
 for (const page of ['/index.html', '/login.html']) {
   const idx = STATIC.get(page);
@@ -114,7 +114,7 @@ function authenticate(req) {
   }
   return null;
 }
-const isSecure = req => !!req.socket.encrypted || (C.TRUST_PROXY && req.headers['x-forwarded-proto'] === 'https');
+const isSecure = req => C.COOKIE_SECURE || !!req.socket.encrypted || (C.TRUST_PROXY && req.headers['x-forwarded-proto'] === 'https');
 /** Chemin de redirection après connexion : uniquement un chemin local (pas de redirection ouverte). */
 const safeNext = v => (typeof v === 'string' && /^\/(?!\/)[\w\-./?=&%]*$/.test(v) && !v.startsWith('/login') ? v : '/');
 const PUBLIC_STATIC = new Set(['/login', '/login.html', '/login.js', '/app.css']);
@@ -137,7 +137,15 @@ function clientIp(req) {
  * Table plafonnée (10 000 IP) pour qu'un attaquant aux adresses multiples ne puisse pas épuiser la mémoire. */
 const fails = new Map();
 const FAIL_MAX = 20, FAIL_WINDOW = 600000, FAIL_TABLE_MAX = 10000;
-function tooMany(ip) { const f = fails.get(ip); return f && f.n >= FAIL_MAX && Date.now() - f.t < FAIL_WINDOW; }
+/* In-flight login attempts count as failures until they resolve, so a burst of parallel requests cannot
+ * all pass the check before the first failure is recorded. Keys: client IP, and 'u:<user>' per account. */
+const pending = new Map();
+function tooMany(key) {
+  const f = fails.get(key), n = (f && Date.now() - f.t < FAIL_WINDOW ? f.n : 0) + (pending.get(key) || 0);
+  return n >= FAIL_MAX;
+}
+const hold = key => pending.set(key, (pending.get(key) || 0) + 1);
+const release = key => { const n = (pending.get(key) || 1) - 1; if (n > 0) pending.set(key, n); else pending.delete(key); };
 function failed(ip) {
   const f = fails.get(ip);
   if (!f || Date.now() - f.t > FAIL_WINDOW) {
@@ -163,6 +171,10 @@ function configWarnings() {
   if (C.AUTH_USER && (C.AUTH_PASS.length < 12 || WEAK.test(C.AUTH_PASS))) w.push('AUTH_PASS is short or a default value: use at least 12 random characters.');
   if (C.READONLY_PASS && (C.READONLY_PASS.length < 12 || WEAK.test(C.READONLY_PASS))) w.push('READONLY_PASS is short or a default value.');
   if (WEAK.test(C.MACHINE_PASSWORD)) w.push('MACHINE_PASSWORD looks like a default value: regenerate the machine with a random password.');
+  for (const k of ['CROWDSEC_CONTAINER', 'DB_CONTAINER']) {
+    if (C[k] && !C.conn.allowed(C[k])) w.push(`${k}="${C[k]}" (saved in Settings) is not in ALLOWED_CONTAINERS: Docker actions on it are refused. Add it to ALLOWED_CONTAINERS.`);
+  }
+  if (C.TRUST_PROXY) w.push('TRUST_PROXY=true: make sure port 3000 is only reachable through the proxy, otherwise clients can spoof X-Forwarded-For.');
   if (!C.AUTH_USER && !C.ALLOWED_HOSTS.length) w.push('Without authentication, set ALLOWED_HOSTS to block DNS-rebinding attacks.');
   return w;
 }
@@ -264,15 +276,25 @@ const server = http.createServer(async (req, res) => {
       if (req.method !== 'POST') return send(res, 405, { error: 'Méthode non autorisée' });
       if (req.headers['x-requested-with'] !== 'crowdsec-ui') return send(res, 403, { error: 'En-tête X-Requested-With manquant (CSRF)' });
       if (!C.AUTH_USER) return send(res, 200, { ok: 1, role: C.RO ? 'ro' : 'admin', user: '-' });
-      const b = await readBody(req, 4096);
-      const user = String(b.user ?? '').slice(0, 256), pass = String(b.pass ?? '').slice(0, 1024);
-      const who = user && pass ? checkCredentials(user, pass) : null;
-      if (!who) {
-        failed(ip);
-        await sleep(400 + Math.random() * 300);           // ralentit le brute force, masque le temps de réponse
-        return send(res, 401, { error: 'Identifiant ou mot de passe incorrect' });
-      }
-      fails.delete(ip);
+      hold(ip);
+      let who, ukey;
+      try {
+        const b0 = await readBody(req, 4096);
+        req.loginBody = b0;
+        const user = String(b0.user ?? '').slice(0, 256), pass = String(b0.pass ?? '').slice(0, 1024);
+        ukey = 'u:' + user.toLowerCase();
+        if (tooMany(ukey)) { res.writeHead(429, { ...SEC_HEADERS, 'Retry-After': '600' }); return res.end(); }
+        who = user && pass ? checkCredentials(user, pass) : null;
+        if (!who) {
+          failed(ip); failed(ukey);
+          await sleep(400 + Math.random() * 300);         // ralentit le brute force, masque le temps de réponse
+          return send(res, 401, { error: 'Identifiant ou mot de passe incorrect' });
+        }
+      } finally { release(ip); }
+      // Success only clears the counter of the account that logged in: logging in with another account
+      // (for example the read-only one) no longer resets the IP counter used against the admin password.
+      fails.delete(ukey);
+      const b = req.loginBody;
       const { token, maxAge } = sessions.create(who.user, who.role, !!b.remember);
       res.setHeader('Set-Cookie', sessions.cookie(token, maxAge, isSecure(req)));
       audit('LOGIN', { user: who.user, from: ip, role: who.role, remember: !!b.remember });
