@@ -1,5 +1,7 @@
 # CrowdSec Web UI
 
+[![Trivy scan](https://github.com/Sloodmx/crowdsec-ui/actions/workflows/trivy.yml/badge.svg?branch=main)](https://github.com/Sloodmx/crowdsec-ui/actions/workflows/trivy.yml)
+
 A lightweight, self-hosted web dashboard for [CrowdSec](https://www.crowdsec.net/), laid out like the CrowdSec Console.
 
 It shows your alerts and active decisions, replays attacks on a world map, breaks attacks down per targeted site, keeps a long-term history, sends weekly reports, enriches IPs with CrowdSec CTI reputation, manages your Security Engines (machines, bouncers, Hub, scenarios, simulation, console options), allowlists and dynamic-DNS entries, imports public blocklists, sends notifications, and aggregates Prometheus metrics from several CrowdSec agents.
