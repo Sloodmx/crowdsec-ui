@@ -11,7 +11,7 @@ const store = require('./src/store');
 const { audit } = require('./src/audit');
 const { bad, isIpOrCidr, readBody, redact } = require('./src/util');
 const lapi = require('./src/lapi');
-const docker = require('./src/docker');
+const runtime = require('./src/runtime');
 const allowlists = require('./src/allowlists');
 const stats = require('./src/stats');
 const notify = require('./src/notify');
@@ -181,12 +181,12 @@ function configWarnings() {
 
 /* ---------- Santé multi-composants ---------- */
 async function health(ro) {
-  const d = await docker.check();
+  const d = await runtime.check();
   const bv = blocklists.last();
   return {
     ok: 1, ro, version: VERSION,
     lapi: { ...lapi.health },
-    docker: { ...d, socket: docker.socketExists() },
+    docker: { ...d, socket: runtime.socketExists(), backend: C.BROKER_URL ? 'kubernetes-broker' : (C.K8S ? 'kubernetes' : 'docker') },
     stats: { ...stats.health },
     ddns: { ...allowlists.health },
     blocklists: { running: blocklists.isRunning(), last: bv ? bv.at : 0, errors: bv ? bv.errors : 0 },

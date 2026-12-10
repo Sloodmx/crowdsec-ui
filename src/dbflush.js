@@ -3,7 +3,7 @@
 // Runs psql inside the database container through the Docker API (argument array, no shell). It relies on
 // the image's local socket trust, so no database password is needed here.
 const C = require('./config');
-const docker = require('./docker');
+const runtime = require('./runtime');
 const { redact } = require('./util');
 
 const health = { enabled: false, ok: null, at: 0, deleted: 0, total: 0, err: '' };
@@ -18,10 +18,10 @@ async function run() {
   if (!C.DB_CONTAINER || running) return health;
   running = true;
   try {
-    const env = await docker.containerEnv(C.DB_CONTAINER);
+    const env = await runtime.containerEnv(C.DB_CONTAINER);
     if (!env) throw new Error(`Container "${C.DB_CONTAINER}" not found`);
     const user = env.POSTGRES_USER || 'postgres', db = env.POSTGRES_DB || user;
-    const r = await docker.execIn(C.DB_CONTAINER, ['psql', '-U', user, '-d', db, '-v', 'ON_ERROR_STOP=1', '-Atc', sql()], { timeout: 300000 });
+    const r = await runtime.execIn(C.DB_CONTAINER, ['psql', '-U', user, '-d', db, '-v', 'ON_ERROR_STOP=1', '-Atc', sql()], { timeout: 300000 });
     if (r.exitCode !== 0) throw new Error((r.stderr || r.stdout).trim().slice(0, 300) || 'psql exit code ' + r.exitCode);
     const n = Number((r.stdout.match(/DELETE (\d+)/) || [])[1] || 0);
     Object.assign(health, { ok: true, at: Date.now(), deleted: n, total: health.total + n, err: '' });
