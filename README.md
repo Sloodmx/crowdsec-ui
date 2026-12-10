@@ -181,6 +181,9 @@ services:
       AUDIT_FILE: "/data/audit.log"
       TZ: "America/Toronto"                          # weekly report schedule
       METRICS_URLS: "Pi5=http://192.168.0.10:6060/metrics;VPS=http://10.0.0.2:6060/metrics"
+      # DB_CONTAINER: "crowdsec-db"                   # only with an external PostgreSQL database
+      # ALLOWED_CONTAINERS: "crowdsec-db"             # required for any container picked in Settings
+      # COOKIE_SECURE: "true"                         # only if the UI is opened over HTTPS
 ```
 
 **3. Start it:**
@@ -194,6 +197,8 @@ docker compose up -d
 The connection values (LAPI URL, machine, bouncer key, metrics URLs) can also be changed later from **Settings → CrowdSec connection**.
 
 > Put the UI behind a reverse proxy with TLS if it is reachable from outside your LAN: without HTTPS, the password and the session cookie travel in clear text. Set `TRUST_PROXY=true` and `ALLOWED_HOSTS` in that case.
+
+> **Upgrading to 3.11:** the UI now only acts on allowed containers. `CROWDSEC_CONTAINER` and `DB_CONTAINER` from the environment are allowed automatically. If you picked a container in **Settings → CrowdSec connection** (for example the PostgreSQL container for the decision purge), add it to `ALLOWED_CONTAINERS`, otherwise the purge and Docker actions on it are refused.
 
 ---
 
@@ -261,7 +266,7 @@ All settings are environment variables. Only the LAPI credentials are mandatory.
 | `MAP_SERVER_LAT` / `MAP_SERVER_LON` | auto | Force the server position on the map. |
 | `MAP_SERVER_NAME` | auto | Server name shown in the map tooltip. |
 | `TRUST_PROXY` | `false` | Set to `true` behind a reverse proxy: the client IP (rate limiting, audit, self-ban protection) is read from the last `X-Forwarded-For` hop. |
-| `COOKIE_SECURE` | `false` | Always set the `Secure` flag on the session cookie (use it behind an HTTPS proxy when `TRUST_PROXY` is not set). |
+| `COOKIE_SECURE` | `false` | Always set the `Secure` flag on the session cookie (use it behind an HTTPS proxy when `TRUST_PROXY` is not set). **Do not enable it if you open the UI over plain HTTP:** the browser would drop the session cookie and you could not sign in. |
 | `ALLOWED_HOSTS` | (any) | Comma-separated list of accepted `Host` headers, e.g. `crowdsec.example.com,192.168.0.10`. Blocks DNS-rebinding attacks. |
 | `GEOIP_LOOKUP` | `true` | Set to `false` to never send unknown IPs to `ipwho.is` for country / AS lookup. |
 | `FEED_MAX_BYTES` | `26214400` | Maximum size of a downloaded blocklist (25 MB). |
