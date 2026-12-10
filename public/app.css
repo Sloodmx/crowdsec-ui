@@ -1052,3 +1052,5 @@ body.ro .ro-only{display:block}
 :root{--glow:none}
 .unk-cc{display:inline-block;width:20px;text-align:center;color:var(--mu)}
 .facets-h>span[data-ico],.range-lbl>span[data-ico]{display:none}
+.login-foot{justify-content:flex-end}
+.help a svg{width:12px;height:12px;vertical-align:-1px;margin-left:3px}

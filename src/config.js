@@ -31,7 +31,7 @@ const ENV_CONN = {
  * names from this list, so a stolen session cannot turn the socket against unrelated containers.
  * Default: the CrowdSec and database containers named in the environment; extend with ALLOWED_CONTAINERS. */
 const ALLOWED_CONTAINERS = new Set([ENV_CONN.CROWDSEC_CONTAINER, ENV_CONN.DB_CONTAINER,
-  ...String(env.ALLOWED_CONTAINERS || '').split(',').map(s => s.trim())].filter(Boolean));
+  ...String(env.ALLOWED_CONTAINERS || '').split(',').map(s => s.trim().replace(/^["']+|["']+$/g, ''))].filter(Boolean));
 const CONN_FILE = path.join(env.DATA_DIR || '/data', 'connection.json');
 let UI_CONN = {};
 try { const j = JSON.parse(fs.readFileSync(CONN_FILE, 'utf8')); if (j && typeof j === 'object') for (const k of CONN_KEYS) if (typeof j[k] === 'string') UI_CONN[k] = j[k]; } catch {}
