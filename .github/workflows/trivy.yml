@@ -30,7 +30,7 @@ jobs:
         run: docker build -t crowdsec-ui:scan .
 
       - name: Scan image (SARIF report)
-        uses: aquasecurity/trivy-action@0.33.1
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: crowdsec-ui:scan
           format: sarif
@@ -46,7 +46,7 @@ jobs:
           category: trivy-image
 
       - name: Fail on fixable critical or high vulnerabilities
-        uses: aquasecurity/trivy-action@0.33.1
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: crowdsec-ui:scan
           format: table
@@ -61,7 +61,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Scan repository (secrets and Dockerfile / compose misconfigurations)
-        uses: aquasecurity/trivy-action@0.33.1
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: fs
           scan-ref: .
