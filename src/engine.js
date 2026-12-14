@@ -3,7 +3,7 @@
 // Les sorties de cscli varient selon les versions : tout est normalisé de façon défensive.
 const crypto = require('crypto');
 const C = require('./config');
-const docker = require('./docker');
+const runtime = require('./runtime');
 const { bad, withLock } = require('./util');
 
 const LOCK = 'cscli';
@@ -40,7 +40,7 @@ const unknownFlag = e => /unknown (flag|shorthand)|unknown command|invalid argum
 
 /** Lance cscli ; lève une erreur HTTP si le code de sortie ≠ 0. */
 async function run(args, opts) {
-  const r = await docker.cscliJson(args, opts);
+  const r = await runtime.cscliJson(args, opts);
   if (r.exitCode !== 0) throw cliError(r);
   return r;
 }
@@ -251,7 +251,7 @@ async function loadHub() {
    ne remette pas en cache un état périmé. */
 let hubGen = 0;
 async function hub(refresh) {
-  docker.needSocket();
+  runtime.needSocket();
   if (!refresh && hubCache && hubCache.gen === hubGen && Date.now() - hubCache.at < HUB_TTL) return { ...hubCache.data, cachedAt: new Date(hubCache.at).toISOString() };
   if (!hubInflight || hubInflight.gen !== hubGen) {
     const gen = hubGen;
@@ -283,7 +283,7 @@ async function itemContent(j) {
   if (rp && !rp.startsWith('/')) cands.push('/etc/crowdsec/hub/' + rp);
   for (const p of cands) {
     if (!SAFE_PATH.test(p) || p.split('/').includes('..') || !SAFE_DIRS.test(p)) continue;
-    try { const f = await docker.readFile(p, CONTENT_MAX); if (f) return f.content; } catch {}
+    try { const f = await runtime.readFile(p, CONTENT_MAX); if (f) return f.content; } catch {}
   }
   return undefined;
 }
@@ -331,7 +331,7 @@ function hubOp(b) {
 }
 
 /* ---------- Rechargement ---------- */
-const reload = () => locked(() => docker.reload());
+const reload = () => locked(() => runtime.reload());
 
 /* ---------- Simulation ---------- */
 function parseSimText(txt) {
@@ -359,7 +359,7 @@ function simFromJson(j) {
   return { global: g, scenarios, exclusions };
 }
 async function simulationNow() {
-  const r = await docker.cscliJson(['simulation', 'status', '-o', 'json']);
+  const r = await runtime.cscliJson(['simulation', 'status', '-o', 'json']);
   let j;
   try { j = simFromJson(parseJson(r.stdout)); } catch { j = null; }
   const s = j || parseSimText(r.stdout + '\n' + r.stderr);
@@ -379,7 +379,7 @@ async function enrolled() {
   if (enrolledCache && Date.now() - enrolledCache.at < 300000) return enrolledCache.v;
   let v = null;
   try {
-    const r = await docker.cscliJson(['capi', 'status'], { timeout: 20000 });
+    const r = await runtime.cscliJson(['capi', 'status'], { timeout: 20000 });
     const t = clean(r.stdout + '\n' + r.stderr);
     if (/not enrolled|isn't enrolled|is not enrolled/i.test(t)) v = false;
     else if (/\benrolled\b/i.test(t)) v = true;
@@ -398,7 +398,7 @@ function parseConsoleText(txt) {
   return o;
 }
 async function consoleStatusNow() {
-  const r = await docker.cscliJson(['console', 'status', '-o', 'json']);
+  const r = await runtime.cscliJson(['console', 'status', '-o', 'json']);
   let src = null;
   try {
     const j = parseJson(r.stdout);
@@ -455,7 +455,7 @@ function normUsage(j) {
 }
 const sumDropped = m => Object.entries(m).filter(([k]) => k.startsWith('dropped:')).reduce((s, [, v]) => s + v, 0);
 async function bouncerUsageNow() {
-  const r = await docker.cscliJson(['metrics', 'show', 'bouncers', '-o', 'json'], { timeout: 30000 });
+  const r = await runtime.cscliJson(['metrics', 'show', 'bouncers', '-o', 'json'], { timeout: 30000 });
   if (r.exitCode !== 0) {
     const msg = clean(r.stderr || r.stdout).trim();
     if (/unknown|invalid argument|accepts|no such/i.test(msg)) return { supported: false, usage: [], note: 'cscli trop ancien (CrowdSec ≥ 1.6 requis)' };
