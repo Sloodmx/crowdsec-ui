@@ -63,13 +63,27 @@ function intIn(v, d, min, max) {
   return Number.isFinite(n) ? Math.min(Math.max(n, min), max) : d;
 }
 
+/** Teste l'ouverture TCP d'un hôte:port (base PostgreSQL / MySQL / MariaDB locale, sans exec de conteneur). */
+function probeHost(host, port, timeout = 3000) {
+  return new Promise(resolve => {
+    const s = net.connect({ host, port });
+    const done = ok => { clearTimeout(t); s.destroy(); resolve(ok); };
+    const t = setTimeout(() => done(false), timeout);
+    s.once('connect', () => done(true));
+    s.once('error', () => done(false));
+  });
+}
+
 /* ---------- Masquage des secrets dans les messages et URL ---------- */
 function redact(s) {
   return String(s ?? '')
     .replace(/(Bearer\s+)[\w.\-~+/=]+/gi, '$1***')
     .replace(/([?&](?:token|key|apikey|api_key|password|secret|auth)=)[^&\s"']+/gi, '$1***')
     .replace(/("(?:password|pass|passwd|machine_password|token|key|api_?key|apikey|secret)"\s*:\s*")[^"]*/gi, '$1***')
-    .replace(/\b((?:password|passwd|pass|token|secret|api[_-]?key|x-api-key|x-gotify-key)\s*[:=]\s*)(?!\*\*\*)[^\s,;"'&]+/gi, '$1***')
+    .replace(/\b((?:password|passwd|pass|token|secret|api[_-]?key|apikey|x-api-key|x-gotify-key|mysql_pwd|pgpassword|db[_-]?password)\s*[:=]\s*)"(?:\\[\s\S]|[^"\\])*"/gi, '$1"***"')
+    .replace(/\b((?:password|passwd|pass|token|secret|api[_-]?key|apikey|x-api-key|x-gotify-key|mysql_pwd|pgpassword|db[_-]?password)\s*[:=]\s*)'(?:\\[\s\S]|[^'\\])*'/gi, "$1'***'")
+    .replace(/\b((?:MYSQL_PWD|PGPASSWORD)\s*=\s*)[^\s]+/gi, '$1***')
+    .replace(/\b((?:password|passwd|pass|token|secret|api[_-]?key|apikey|x-api-key|x-gotify-key|mysql_pwd|pgpassword|db[_-]?password)\s*[:=]\s*)(?!\*\*\*)[^\s,;"'&]+/gi, '$1***')
     .replace(/(\/\/)[^/@\s:]+:[^/@\s]+@/g, '$1***:***@');
 }
 
@@ -136,5 +150,5 @@ const readBody = (req, max = 1048576) => new Promise((ok, ko) => {
 
 module.exports = {
   bad, isIpOrCidr, DUR, durMs, validDuration, NAME, DOM, HEADER_NAME, isPrivateIp, httpUrl, cleanText, intIn,
-  redact, withLock, singleFlight, pool, readLimited, readBody, isTooBroad, isMetadataUrl, cliText,
+  probeHost, redact, withLock, singleFlight, pool, readLimited, readBody, isTooBroad, isMetadataUrl, cliText,
 };

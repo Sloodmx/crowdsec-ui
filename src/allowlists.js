@@ -3,7 +3,7 @@
 const dns = require('dns').promises;
 const C = require('./config');
 const store = require('./store');
-const docker = require('./docker');
+const runtime = require('./runtime');
 const { lapi, lapiDelete, clearCache } = require('./lapi');
 const { bad, isIpOrCidr, NAME, DOM, validDuration, cliText, withLock, singleFlight, isTooBroad } = require('./util');
 
@@ -16,7 +16,7 @@ const LOCK = 'allowlists';
 
 async function ensureList(name) {
   const l = await lapi('/v1/allowlists');
-  if (!(l || []).some(x => x.name === name)) await docker.cscli(['allowlists', 'create', name, '-d', 'Géré par crowdsec-ui']);
+  if (!(l || []).some(x => x.name === name)) await runtime.cscli(['allowlists', 'create', name, '-d', 'Géré par crowdsec-ui']);
 }
 
 async function syncDdns(e) {
@@ -33,10 +33,10 @@ async function syncDdns(e) {
   const old = e.ips || [], add = ips.filter(i => !old.includes(i)), rm = old.filter(i => !ips.includes(i));
   if (add.length) {
     await ensureList(e.list);
-    await docker.cscli(['allowlists', 'add', e.list, ...add, '-d', 'ddns:' + e.domain]);
+    await runtime.cscli(['allowlists', 'add', e.list, ...add, '-d', 'ddns:' + e.domain]);
     for (const i of add) await lapiDelete('/v1/decisions?' + (i.includes('/') ? 'range=' : 'ip=') + encodeURIComponent(i), ['decisions', 'delete', i.includes('/') ? '--range' : '--ip', i]).catch(() => {});
   }
-  if (rm.length && !partial) await docker.cscli(['allowlists', 'remove', e.list, ...rm]);
+  if (rm.length && !partial) await runtime.cscli(['allowlists', 'remove', e.list, ...rm]);
   e.ips = partial ? [...new Set([...old, ...ips])] : ips;
   if (add.length || (rm.length && !partial)) e.changed = Date.now();
 }
@@ -66,7 +66,7 @@ async function getAL(strict) {
     it = Array.isArray(it) ? it : [];
     return { name: x.name, description: x.description, items: it.map(i => ({ value: i.value, description: i.description, expiration: i.expiration, created_at: i.created_at })) };
   }));
-  return { lists: l, ddns: DDNS, docker: docker.socketExists() };
+  return { lists: l, ddns: DDNS, docker: runtime.socketExists() };
 }
 
 function add({ list, value, description, expiration }) {
@@ -83,7 +83,7 @@ function add({ list, value, description, expiration }) {
       const a = ['allowlists', 'add', list, value];
       if (desc) a.push('-d', desc);
       if (expiration) a.push('-e', expiration);
-      await docker.cscli(a);
+      await runtime.cscli(a);
       await lapiDelete('/v1/decisions?' + (value.includes('/') ? 'range=' : 'ip=') + encodeURIComponent(value), ['decisions', 'delete', value.includes('/') ? '--range' : '--ip', value]).catch(() => {});
       clearCache();
     } else {
@@ -100,19 +100,19 @@ function add({ list, value, description, expiration }) {
 
 function remove({ list, value }) {
   if (!NAME.test(list || '') || !isIpOrCidr(value || '')) throw bad('Paramètres invalides');
-  return withLock(LOCK, () => docker.cscli(['allowlists', 'remove', list, String(value).trim()]));
+  return withLock(LOCK, () => runtime.cscli(['allowlists', 'remove', list, String(value).trim()]));
 }
 
 function create({ name, description }) {
   if (!NAME.test(name || '')) throw bad('Nom invalide (lettres, chiffres, . _ -)');
-  return withLock(LOCK, () => docker.cscli(['allowlists', 'create', name, '-d', cliText(description, 120) || 'créée via web-ui']));
+  return withLock(LOCK, () => runtime.cscli(['allowlists', 'create', name, '-d', cliText(description, 120) || 'créée via web-ui']));
 }
 
 /** Supprime une allowlist entière (cscli allowlists delete) et arrête le suivi DDNS qui l'alimentait. */
 function deleteList({ name }) {
   if (!NAME.test(name || '')) throw bad('Nom invalide');
   return withLock(LOCK, async () => {
-    await docker.cscli(['allowlists', 'delete', name]);
+    await runtime.cscli(['allowlists', 'delete', name]);
     const before = DDNS.length;
     for (let i = DDNS.length - 1; i >= 0; i--) if (DDNS[i].list === name) DDNS.splice(i, 1);   // sinon la synchro DDNS recréerait la liste
     if (DDNS.length !== before) await saveD();
@@ -125,7 +125,7 @@ function ddnsDelete(list, domain) {
     const i = DDNS.findIndex(e => e.list === list && e.domain === domain);
     if (i < 0) throw bad('Introuvable', 404);
     const e = DDNS[i];
-    if (e.ips?.length) await docker.cscli(['allowlists', 'remove', e.list, ...e.ips]);
+    if (e.ips?.length) await runtime.cscli(['allowlists', 'remove', e.list, ...e.ips]);
     DDNS.splice(i, 1);
     await saveD();
   });

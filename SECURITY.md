@@ -12,8 +12,9 @@ CrowdSec Web UI is an **administration tool**. Anyone with the admin account can
 |---|---|
 | Ban / unban / allowlist actions | Login sessions (or HTTP Basic for scripts), CSRF header, read-only role, audit log |
 | LAPI machine credentials, bouncer key | Environment variables only, never sent to the browser |
+| Decisions-purge database password (PostgreSQL / MySQL / MariaDB) | Mounted secret file only (`DB_PASSWORD_FILE`), never in Settings, API responses, logs or argv; passed via `PGPASSWORD` or `MYSQL_PWD` in the local client process environment (Docker UI, direct Kubernetes UI, or broker sidecar when the broker is enabled) |
 | Notification tokens and custom headers | Masked in every API response, log and error message; `notif.json` written with mode `0600` |
-| Host (via the Docker socket) | Same host as the LAPI only; only the containers in `CROWDSEC_CONTAINER`, `DB_CONTAINER` and `ALLOWED_CONTAINERS`; `cscli` is executed with an argument array, never through a shell |
+| Host (via the Docker socket) | Same host as the LAPI only; only the containers in `CROWDSEC_CONTAINER` and `ALLOWED_CONTAINERS`; `cscli` is executed with an argument array, never through a shell |
 
 ## Security audit (v3.11.0)
 
@@ -21,7 +22,7 @@ The server core, the Docker and outbound integrations and the frontend were revi
 
 | # | Severity | Finding | Fix |
 |---|---|---|---|
-| 1 | High | **The Docker socket could target any container.** The CrowdSec and database container names set in *Settings* only had to match a name pattern, so an admin session (stolen cookie, XSS) could run the purge `psql` in another container, read its full environment (secrets) or restart it. | Exec, inspect and restart are limited to `CROWDSEC_CONTAINER` and `DB_CONTAINER` from the environment plus `ALLOWED_CONTAINERS`. Checked when saving and again before every Docker call, so values saved by older versions are refused too, with a startup warning. |
+| 1 | High | **The Docker socket could target any container.** The container name set in *Settings* only had to match a name pattern, so an admin session (stolen cookie, XSS) could exec into or restart another container (the old purge ran `psql` inside a database container). | Exec, inspect and restart are limited to `CROWDSEC_CONTAINER` from the environment plus `ALLOWED_CONTAINERS`. Checked when saving and again before every Docker call, so values saved by older versions are refused too, with a startup warning. The decisions purge now runs local clients over TCP to `DB_HOST`, never container/pod exec. |
 | 2 | Medium | **Outbound requests followed redirects** (LAPI, metrics, blocklist feeds, connection test). A URL could redirect to an internal host, and a `307`/`308` on the connection test resent the machine password to the new target. | Every outbound request uses `redirect: 'error'`, as CTI and AbuseIPDB already did. |
 | 3 | Medium | **The login lockout could be bypassed.** A successful login with any account (for example the read-only one) reset the IP counter used against the admin password, and parallel requests all passed the check before the first failure was recorded. | Separate counters per IP and per account, in-flight attempts count toward the limit, and a success only clears the counter of that account. |
 | 4 | Medium | **The cloud metadata check missed IPv4-mapped IPv6** (`[::ffff:a9fe:a9fe]`). | Mapped forms are converted to IPv4 before the check. |
@@ -105,5 +106,5 @@ v3 adds pages that run `cscli` inside the CrowdSec container: machines, bouncers
 4. Keep `read_only`, `no-new-privileges` and `cap_drop: ALL` from the provided `docker-compose.yml`.
 5. Set `AUDIT_FILE=/data/audit.log` and review it, including `AUTH FAIL` and `AUTH LOCKOUT` entries.
 6. The Docker socket is needed for allowlist editing and for the Security Engines, Hub, Scenarios and Simulation & Console pages. If you use none of them, remove the mount: the rest of the UI keeps working.
-7. List only the containers the UI really needs in `ALLOWED_CONTAINERS` (usually just the database container, if any).
+7. List only the containers the UI really needs in `ALLOWED_CONTAINERS` (usually none beyond `CROWDSEC_CONTAINER`).
 8. Watch the container logs for `SECURITY WARNING` lines at startup.

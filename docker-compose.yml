@@ -33,8 +33,14 @@ services:
       # ABUSEIPDB_API_KEY: ""                         # optional: AbuseIPDB direct API key (can also be set in Blocklists)
       AUDIT_FILE: "/data/audit.log"                   # audit log of every change (ban, unban, allowlist…)
       DDNS_INTERVAL: "300"                            # seconds between DNS re-resolutions
-      # DB_CONTAINER: "crowdsec-db"
-      # ALLOWED_CONTAINERS: "crowdsec-db"            # other containers the UI may exec into (needed if picked in Settings)                   # PostgreSQL container: hourly purge of expired decisions
+      # DB_TYPE: "postgres"                          # postgres (default) or mysql (MariaDB too); editable in Settings
+      # DB_HOST: "crowdsec-db"                       # database host (Docker service/container name or Kubernetes Service DNS); editable in Settings
+      # DB_PORT: "5432"                              # default: 5432 for postgres, 3306 for mysql/mariadb
+      # DB_USER: "postgres"                          # editable in Settings
+      # DB_NAME: "postgres"                          # editable in Settings
+      # DB_FLUSH_ENABLED: "true"                     # purge toggle (also in Settings; default: enabled when DB_HOST is set)
+      # DB_PASSWORD_FILE: "/run/secrets/crowdsec-db" # mounted secret file, never the password value
+      # ALLOWED_CONTAINERS: ""                       # other containers the UI may exec into (needed if picked in Settings)
       METRICS_URLS: "Pi5=http://192.168.0.X:6060/metrics;TrueNAS=http://192.168.0.Y:6060/metrics;Oracle VPS=http://10.0.0.Z:6060/metrics"
       # COOKIE_SECURE: "true"                       # always set the Secure cookie flag (HTTPS proxy)
       # TRUST_PROXY: "true"                           # behind a reverse proxy: read the client IP from X-Forwarded-For

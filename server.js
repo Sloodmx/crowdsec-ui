@@ -11,7 +11,7 @@ const store = require('./src/store');
 const { audit } = require('./src/audit');
 const { bad, isIpOrCidr, readBody, redact } = require('./src/util');
 const lapi = require('./src/lapi');
-const docker = require('./src/docker');
+const runtime = require('./src/runtime');
 const allowlists = require('./src/allowlists');
 const stats = require('./src/stats');
 const notify = require('./src/notify');
@@ -171,9 +171,10 @@ function configWarnings() {
   if (C.AUTH_USER && (C.AUTH_PASS.length < 12 || WEAK.test(C.AUTH_PASS))) w.push('AUTH_PASS is short or a default value: use at least 12 random characters.');
   if (C.READONLY_PASS && (C.READONLY_PASS.length < 12 || WEAK.test(C.READONLY_PASS))) w.push('READONLY_PASS is short or a default value.');
   if (WEAK.test(C.MACHINE_PASSWORD)) w.push('MACHINE_PASSWORD looks like a default value: regenerate the machine with a random password.');
-  for (const k of ['CROWDSEC_CONTAINER', 'DB_CONTAINER']) {
-    if (C[k] && !C.conn.allowed(C[k])) w.push(`${k}="${C[k]}" (saved in Settings) is not in ALLOWED_CONTAINERS: Docker actions on it are refused. Add it to ALLOWED_CONTAINERS.`);
-  }
+  if (C.CROWDSEC_CONTAINER && !C.conn.allowed(C.CROWDSEC_CONTAINER)) w.push(`CROWDSEC_CONTAINER="${C.CROWDSEC_CONTAINER}" (saved in Settings) is not in ALLOWED_CONTAINERS: Docker actions on it are refused. Add it to ALLOWED_CONTAINERS.`);
+  if (!['postgres', 'mysql'].includes(C.DB_TYPE)) w.push(`DB_TYPE="${C.DB_TYPE}" is not supported for the decisions purge (use postgres or mysql/mariadb).`);
+  if (!C.BROKER_URL && C.DB_HOST && !C.DB_PASSWORD_FILE) w.push('DB_HOST is set but DB_PASSWORD_FILE is empty: the expired-decisions purge cannot authenticate.');
+  if (C.DB_HOST && !C.DB_USER) w.push('DB_HOST is set but DB_USER is empty: the expired-decisions purge stays disabled.');
   if (C.TRUST_PROXY) w.push('TRUST_PROXY=true: make sure port 3000 is only reachable through the proxy, otherwise clients can spoof X-Forwarded-For.');
   if (!C.AUTH_USER && !C.ALLOWED_HOSTS.length) w.push('Without authentication, set ALLOWED_HOSTS to block DNS-rebinding attacks.');
   return w;
@@ -181,12 +182,12 @@ function configWarnings() {
 
 /* ---------- Santé multi-composants ---------- */
 async function health(ro) {
-  const d = await docker.check();
+  const d = await runtime.check();
   const bv = blocklists.last();
   return {
     ok: 1, ro, version: VERSION,
     lapi: { ...lapi.health },
-    docker: { ...d, socket: docker.socketExists() },
+    docker: { ...d, socket: runtime.socketExists(), backend: C.BROKER_URL ? 'kubernetes-broker' : (C.K8S ? 'kubernetes' : 'docker') },
     stats: { ...stats.health },
     ddns: { ...allowlists.health },
     blocklists: { running: blocklists.isRunning(), last: bv ? bv.at : 0, errors: bv ? bv.errors : 0 },
