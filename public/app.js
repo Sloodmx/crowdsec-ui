@@ -2093,34 +2093,77 @@ $('#srvRefresh').onclick = () => loadSettings(true);
 let CONN = null;
 const SRC = { ui: 'enregistré ici', env: 'variable d\'environnement', none: 'non défini' };
 function cnRow(m = { name: '', url: '' }) { return `<div class="cn-row"><input class="cn-n" placeholder="${t('Nom')}" value="${esc(m.name)}" aria-label="${t('Nom')}"><input class="cn-u" type="url" placeholder="http://192.168.0.10:6060/metrics" value="${esc(m.url)}" aria-label="URL" spellcheck="false"><button class="xs icon-btn" data-cn-del aria-label="${t('Retirer')}">✕</button></div>`; }
+function cnDbPlaceholders() {
+  const pg = $('#cnDbType').value === 'postgres';
+  $('#cnDbHost').placeholder = pg ? 'crowdsec-db' : 'mariadb.infrastructure';
+  $('#cnDbPort').placeholder = pg ? '5432' : '3306';
+  $('#cnDbUser').placeholder = pg ? 'postgres' : 'root';
+  $('#cnDbName').placeholder = pg ? 'postgres' : 'crowdsec';
+}
+$('#cnDbType').onchange = () => {
+  const el = $('#cnDbType'), prev = el.dataset.prev, next = el.value, port = $('#cnDbPort');
+  if (!port.value || port.value === (prev === 'postgres' ? '5432' : '3306')) port.value = next === 'postgres' ? '5432' : '3306';
+  el.dataset.prev = next; cnDbPlaceholders();
+};
+function cnDbReady() {
+  return !!(CONN && $('#cnDbHost').value.trim() && $('#cnDbUser').value.trim() && CONN.dbHasPassword);
+}
+function cnDbSyncToggle(initial) {
+  if (!CONN) return;
+  const on = $('#cnDbOn'), iv = $('#cnDbIv'), ready = cnDbReady();
+  if (!ready) {
+    on.checked = false; on.disabled = true; iv.disabled = true;
+    on.title = t('Configuration incomplète : renseignez DB_HOST et DB_USER (et DB_PASSWORD_FILE).');
+  } else {
+    if (initial) on.checked = !!CONN.dbFlushEnabled;
+    on.disabled = false; iv.disabled = false; on.title = '';
+  }
+}
+$('#cnDbHost').oninput = () => cnDbSyncToggle(false);
+$('#cnDbUser').oninput = () => cnDbSyncToggle(false);
 async function paintConn() {
   try { CONN = await api('GET', '/api/connection'); } catch { return; }
   $('#cnUrl').value = CONN.lapiUrl; $('#cnId').value = CONN.machineId; $('#cnCt').value = CONN.container; $('#cnDd').value = CONN.ddnsInterval; $('#cnSd').value = CONN.statsDays;
   $('#cnPw').value = ''; $('#cnPw').placeholder = CONN.hasPassword ? '********' : ''; $('#cnKey').value = ''; $('#cnKey').placeholder = CONN.hasBouncerKey ? '********' : 'cscli bouncers add blocklist-import';
   $('#cnMetrics').innerHTML = (CONN.metrics.length ? CONN.metrics : [{ name: '', url: '' }]).map(cnRow).join('');
-  $$('.cn-src').forEach(x => { const s = CONN.sources[x.dataset.src]; x.textContent = t(SRC[s] || s); x.className = 'cn-src ' + s; });
+  $$('.cn-src').forEach(x => { const s = CONN.sources[x.dataset.src] || 'none'; x.textContent = t(SRC[s] || s); x.className = 'cn-src ' + s; });
   $('#cnTest').innerHTML = '';
-  // Expired decisions purge (external PostgreSQL only)
+  // Expired decisions purge (external PostgreSQL / MySQL / MariaDB)
   const f = CONN.dbFlush || {};
-  $('#cnDbOn').checked = !!CONN.dbContainer; $('#cnDb').value = CONN.dbContainer || ''; $('#cnDb').disabled = !CONN.dbContainer;
+  const dbEnabled = !!CONN.dbEnabled, dbLocked = !!CONN.broker;
+  $('#cnDbType').value = CONN.dbType === 'mysql' ? 'mysql' : 'postgres'; $('#cnDbType').dataset.prev = $('#cnDbType').value;
+  $('#cnDbHost').value = CONN.dbHost || '';
+  $('#cnDbPort').value = CONN.dbPort || '';
+  $('#cnDbUser').value = CONN.dbUser || '';
+  $('#cnDbName').value = CONN.dbName || '';
+  cnDbPlaceholders();
+  for (const id of ['#cnDbType', '#cnDbHost', '#cnDbPort', '#cnDbUser', '#cnDbName']) $(id).disabled = dbLocked;
+  $('#cnDbNote').textContent = dbLocked ? t('Mode broker : la cible de la base est imposée par les variables d\'environnement du broker.') : '';
   const iv = $('#cnDbIv'), ivs = String(CONN.dbFlushInterval || 3600);
   if (![...iv.options].some(o => o.value === ivs)) iv.add(new Option(Math.round(ivs / 60) + ' min', ivs));
-  iv.value = ivs; iv.disabled = !CONN.dbContainer;
-  $('#cnDbStatus').textContent = !CONN.dbContainer ? t('Désactivé') : !f.at ? t('Activé, premier passage dans moins d\'une minute') : f.ok ? `${t('Dernier passage')} : ${new Date(f.at).toLocaleString()} · ${f.deleted} ${t('décisions supprimées')}` : `${t('Échec du dernier passage')} : ${f.err}`;
+  iv.value = ivs;
+  cnDbSyncToggle(true);
+  const dbStatus = !CONN.dbConfigured
+    ? (!CONN.dbHost || !CONN.dbUser ? t('Désactivé (configuration base incomplète)') : !CONN.dbHasPassword ? t('Désactivé (DB_PASSWORD_FILE non défini)') : t('Désactivé'))
+    : !dbEnabled ? t('Désactivé') : !f.at ? t('Activé, premier passage dans moins d\'une minute') : f.ok ? `${t('Dernier passage')} : ${new Date(f.at).toLocaleString()} · ${f.deleted} ${t('décisions supprimées')}` : `${t('Échec du dernier passage')} : ${f.err}`;
+  $('#cnDbStatus').textContent = dbStatus;
 }
-$('#cnDbOn').onchange = () => { $('#cnDb').disabled = $('#cnDbIv').disabled = !$('#cnDbOn').checked; if ($('#cnDbOn').checked && !$('#cnDb').value) $('#cnDb').value = 'crowdsec-db'; };
 const cnBody = () => {
   const b = { lapiUrl: $('#cnUrl').value.trim(), machineId: $('#cnId').value.trim(), metrics: $$('#cnMetrics .cn-row').map(r => ({ name: r.querySelector('.cn-n').value.trim(), url: r.querySelector('.cn-u').value.trim() })).filter(m => m.url) };
   if ($('#cnPw').value) b.machinePassword = $('#cnPw').value; if ($('#cnKey').value) b.bouncerKey = $('#cnKey').value.trim();
   if (b.lapiUrl === CONN?.lapiUrl) delete b.lapiUrl; if (b.machineId === CONN?.machineId) delete b.machineId;
   const ct = $('#cnCt').value.trim(), dd = +$('#cnDd').value, sd = +$('#cnSd').value;
   if (ct && ct !== CONN?.container) b.container = ct; if (dd && dd !== CONN?.ddnsInterval) b.ddnsInterval = dd; if (sd && sd !== CONN?.statsDays) b.statsDays = sd;
-  const db = $('#cnDbOn').checked ? $('#cnDb').value.trim() : '';
-  if (db !== (CONN?.dbContainer || '')) b.dbContainer = db;
-  const iv = +$('#cnDbIv').value; if (db && iv && iv !== CONN?.dbFlushInterval) b.dbFlushInterval = iv;
+  const dbType = $('#cnDbType').value; if (dbType !== (CONN?.dbType || '')) b.dbType = dbType;
+  const dbHost = $('#cnDbHost').value.trim(); if (dbHost !== (CONN?.dbHost || '')) b.dbHost = dbHost;
+  const dbPort = +$('#cnDbPort').value; if (dbPort && dbPort !== CONN?.dbPort) b.dbPort = dbPort;
+  const dbUser = $('#cnDbUser').value.trim(); if (dbUser !== (CONN?.dbUser || '')) b.dbUser = dbUser;
+  const dbName = $('#cnDbName').value.trim(); if (dbName !== (CONN?.dbName || '')) b.dbName = dbName;
+  const dbOn = $('#cnDbOn').checked; if (dbOn !== !!CONN?.dbFlushEnabled) b.dbFlushEnabled = dbOn;
+  const iv = +$('#cnDbIv').value; if (iv && iv !== CONN?.dbFlushInterval) b.dbFlushInterval = iv;
   return b;
 };
-const testHtml = r => `<div class="cn-res ${r.lapi.ok ? 'ok' : 'bad'}">LAPI : ${r.lapi.ok ? t('connexion réussie') + ` (${r.lapi.ms} ms)` : esc(r.lapi.error)}</div>` + (r.container ? `<div class="cn-res ${r.container.ok ? 'ok' : 'bad'}">${t('Conteneur')} ${esc(r.container.name)} : ${r.container.ok ? t('en marche') + (r.container.image ? ` (${esc(r.container.image)})` : '') : esc(({ missing: t('introuvable'), stopped: t('arrêté'), socket: t('Socket Docker introuvable') })[r.container.code] || r.container.error)}</div>` : '') + (r.dbContainer ? `<div class="cn-res ${r.dbContainer.ok ? 'ok' : 'bad'}">${t('Conteneur')} ${esc(r.dbContainer.name)} : ${r.dbContainer.ok ? t('en marche') : esc(({ missing: t('introuvable'), stopped: t('arrêté'), socket: t('Socket Docker introuvable') })[r.dbContainer.code] || r.dbContainer.error)}</div>` : '') + r.metrics.map(m => `<div class="cn-res ${m.ok ? 'ok' : 'bad'}">${esc(m.name)} : ${m.ok ? t('métriques reçues') : esc(m.error)}</div>`).join('');
+const testHtml = r => `<div class="cn-res ${r.lapi.ok ? 'ok' : 'bad'}">LAPI : ${r.lapi.ok ? t('connexion réussie') + ` (${r.lapi.ms} ms)` : esc(r.lapi.error)}</div>` + (r.container ? `<div class="cn-res ${r.container.ok ? 'ok' : 'bad'}">${t('Conteneur')} ${esc(r.container.name)} : ${r.container.ok ? t('en marche') + (r.container.image ? ` (${esc(r.container.image)})` : '') : esc(({ missing: t('introuvable'), stopped: t('arrêté'), socket: t('Socket Docker introuvable') })[r.container.code] || r.container.error)}</div>` : '') + (r.db ? `<div class="cn-res ${r.db.ok ? 'ok' : 'bad'}">${t('Base de données')} ${esc(r.db.name)} : ${r.db.ok ? t('en marche') : esc(({ missing: t('introuvable'), stopped: t('arrêté'), socket: t('Socket Docker introuvable') })[r.db.code] || r.db.error)}</div>` : '') + r.metrics.map(m => `<div class="cn-res ${m.ok ? 'ok' : 'bad'}">${esc(m.name)} : ${m.ok ? t('métriques reçues') : esc(m.error)}</div>`).join('');
 $('#cnAddM').onclick = () => $('#cnMetrics').insertAdjacentHTML('beforeend', cnRow());
 document.addEventListener('click', e => { const d = e.target.closest('[data-cn-del]'); if (d) { d.closest('.cn-row').remove(); if (!$('#cnMetrics .cn-row')) $('#cnMetrics').innerHTML = cnRow(); } });
 $('#cnTestBtn').onclick = async () => { const b = $('#cnTestBtn'); b.disabled = true; $('#cnTest').textContent = t('Test en cours…'); try { $('#cnTest').innerHTML = testHtml(await api('POST', '/api/connection', { op: 'test', ...cnBody() })); } catch (e) { $('#cnTest').textContent = e.message; } b.disabled = false; };
@@ -2133,7 +2176,7 @@ $('#cnSave').onclick = async () => {
 };
 $('#cnReset').onclick = async () => {
   if (!await confirmDlg({ title: t('Revenir aux variables d\'environnement ?'), body: esc(t('Les valeurs enregistrées ici sont effacées ; celles du docker-compose reprennent effet.')), ok: t('Confirmer') })) return;
-  try { await api('POST', '/api/connection', { op: 'save', lapiUrl: null, machineId: null, machinePassword: null, bouncerKey: null, metrics: null, container: null, ddnsInterval: null, statsDays: null, dbContainer: null, dbFlushInterval: null, force: true }); toast(t('Action effectuée')); await paintConn(); load(); } catch (e) { fail(e); }
+  try { await api('POST', '/api/connection', { op: 'save', lapiUrl: null, machineId: null, machinePassword: null, bouncerKey: null, metrics: null, container: null, ddnsInterval: null, statsDays: null, dbType: null, dbHost: null, dbPort: null, dbUser: null, dbName: null, dbFlushEnabled: null, dbFlushInterval: null, force: true }); toast(t('Action effectuée')); await paintConn(); load(); } catch (e) { fail(e); }
 };
 async function paintCtiSettings(force) {
   const s = await ctiStatus(force), el = $('#ctiInfo'); if (!el) return;

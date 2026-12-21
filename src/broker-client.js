@@ -63,18 +63,12 @@ async function cscliJson(args, { timeout = 60000 } = {}) {
   }
 }
 
-/** Exécute une commande dans un pod donné (DB_CONTAINER, etc.) sans TTY. */
-async function execIn(pod, cmd, { timeout = 60000 } = {}) {
+/** Runs an allowlisted local database client (psql or mysql/mariadb) in the broker container.
+ *  The broker validates the exact argv and supplies the password from DB_PASSWORD_FILE itself. */
+async function runLocal(cmd, { timeout = 60000 } = {}) {
   needSocket();
-  const r = await call('/run', { pod, cmd, timeout }, timeout + 5000);
+  const r = await call('/run', { cmd, timeout }, timeout + 5000);
   return { stdout: r.stdout || '', stderr: r.stderr || '', exitCode: r.exitCode };
-}
-
-/** Variables d'environnement d'un pod, ou null si le pod n'existe pas. */
-async function containerEnv(pod) {
-  needSocket();
-  const r = await call('/container-env', { pod }, 15000);
-  return r.env || null;
 }
 
 /** Redémarre CrowdSec (le broker supprime le pod, son contrôleur le recrée). */
@@ -107,12 +101,14 @@ async function check() {
   }
 }
 
-/** Vérifie qu'un pod (ou un nom de workload/label) existe et tourne — bouton « Test » des Paramètres. */
-async function probe(name) {
+/** Vérifie qu'un pod (ou un nom de workload/label) existe et tourne — bouton « Test » des Paramètres.
+ *  `kind === 'db'` permet au backend de tester DB_HOST:DB_PORT pour PostgreSQL / MySQL / MariaDB. */
+async function probe(name, kind = '') {
   if (!socketExists()) return { ok: false, code: 'socket', error: 'Broker cscli introuvable' };
   try {
-    return await call('/probe', { name: name || '' }, 20000);
+    // The broker pins database probes to its own DB_HOST/DB_PORT, so no target is sent from the UI.
+    return await call('/probe', { name: name || '', kind }, 20000);
   } catch (e) { return { ok: false, error: redact(e.message).slice(0, 120) }; }
 }
 
-module.exports = { cscli, cscliJson, execIn, containerEnv, reload, readFile, socketExists, needSocket, check, probe, health };
+module.exports = { cscli, cscliJson, runLocal, reload, readFile, socketExists, needSocket, check, probe, health };

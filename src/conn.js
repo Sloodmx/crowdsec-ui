@@ -22,7 +22,11 @@ function view() {
     lapiUrl: C.LAPI_URL, machineId: C.MACHINE_ID, hasPassword: !!C.MACHINE_PASSWORD, hasBouncerKey: !!C.LAPI_BOUNCER_KEY,
     metrics: parseMetrics(C.METRICS_URLS).map(m => ({ name: m.name, url: maskUrl(m.url) })),
     container: C.CROWDSEC_CONTAINER, ddnsInterval: C.DDNS_INTERVAL, statsDays: C.STATS_DAYS,
-    dbContainer: C.DB_CONTAINER, dbFlushInterval: C.DB_FLUSH_INTERVAL, dbFlush: { ...dbflush.health, interval: C.DB_FLUSH_INTERVAL, graceHours: C.DB_FLUSH_GRACE_HOURS, keep: C.DB_FLUSH_KEEP_ORIGINS },
+    dbType: C.DB_TYPE, dbHost: C.DB_HOST, dbPort: C.DB_PORT, dbUser: C.DB_USER, dbName: C.DB_NAME,
+    dbEnabled: dbflush.enabled(), dbConfigured: dbflush.configured(), dbHasPassword: !!C.BROKER_URL || !!C.DB_PASSWORD_FILE,
+    dbFlushEnabled: dbflush.configured() && C.DB_FLUSH_ENABLED !== '0',
+    dbFlushInterval: C.DB_FLUSH_INTERVAL, dbFlush: { ...dbflush.health, enabled: dbflush.enabled(), interval: C.DB_FLUSH_INTERVAL, graceHours: C.DB_FLUSH_GRACE_HOURS, keep: C.DB_FLUSH_KEEP_ORIGINS },
+    broker: !!C.BROKER_URL,
     sources: Object.fromEntries(C.conn.KEYS.map(k => [k, src(k)])),
   };
 }
@@ -49,10 +53,50 @@ function normalize(b) {
     if (b.container === null) p.CROWDSEC_CONTAINER = null;
     else { const v = String(b.container).trim(); if (!/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(v)) throw bad('Nom de conteneur invalide'); if (!C.conn.allowed(v)) throw bad(`Conteneur non autorisé : ajoute-le à ALLOWED_CONTAINERS (${C.conn.allowedList().join(', ')})`); p.CROWDSEC_CONTAINER = v; }
   }
-  // Empty string = purge disabled (overrides DB_CONTAINER from the environment); null = back to the environment.
-  if (b.dbContainer !== undefined) {
-    if (b.dbContainer === null) p.DB_CONTAINER = null;
-    else { const v = String(b.dbContainer).trim(); if (v && !/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$/.test(v)) throw bad('Nom de conteneur invalide'); if (v && !C.conn.allowed(v)) throw bad(`Conteneur non autorisé : ajoute-le à ALLOWED_CONTAINERS (${C.conn.allowedList().join(', ')})`); p.DB_CONTAINER = v; }
+  if (b.dbType !== undefined) {
+    if (b.dbType === null) p.DB_TYPE = null;
+    else {
+      const t = String(b.dbType).trim().toLowerCase();
+      const v = t === 'postgresql' ? 'postgres' : t === 'mariadb' ? 'mysql' : t;
+      if (v !== 'postgres' && v !== 'mysql') throw bad('Type de base invalide (postgres ou mysql)');
+      p.DB_TYPE = v;
+    }
+  }
+  if (b.dbHost !== undefined) {
+    if (b.dbHost === null) p.DB_HOST = null;
+    else {
+      const v = String(b.dbHost).trim();
+      if (v && !/^[A-Za-z0-9][A-Za-z0-9.:_-]{0,252}$/.test(v)) throw bad('Hôte de base de données invalide');
+      p.DB_HOST = v;
+    }
+  }
+  if (b.dbPort !== undefined) {
+    if (b.dbPort === null) p.DB_PORT = null;
+    else {
+      const n = Number(b.dbPort);
+      if (!Number.isInteger(n) || n < 1 || n > 65535) throw bad('Port de base de données invalide (1 à 65535)');
+      p.DB_PORT = String(n);
+    }
+  }
+  for (const [f, k, label] of [['dbUser', 'DB_USER', 'Utilisateur de base de données'], ['dbName', 'DB_NAME', 'Nom de base de données']]) {
+    if (b[f] === undefined) continue;
+    if (b[f] === null) p[k] = null;
+    else {
+      const v = String(b[f]).trim();
+      if (v && !/^[A-Za-z0-9_][A-Za-z0-9_.-]{0,62}$/.test(v)) throw bad(`${label} invalide`);
+      p[k] = v;
+    }
+  }
+  if (b.dbFlushEnabled !== undefined) {
+    if (b.dbFlushEnabled === null) p.DB_FLUSH_ENABLED = null;
+    else p.DB_FLUSH_ENABLED = (b.dbFlushEnabled === true || b.dbFlushEnabled === '1' || b.dbFlushEnabled === 'true') ? '1' : '0';
+  }
+  // The purge can only be enabled when the database target is complete.
+  if (p.DB_FLUSH_ENABLED === '1') {
+    const g = k => (p[k] === undefined ? C[k] : p[k] === null ? C.conn.envValue(k) : p[k]);
+    const targetReady = (g('DB_TYPE') === 'postgres' || g('DB_TYPE') === 'mysql') && !!g('DB_HOST') && !!g('DB_USER')
+      && (!!C.BROKER_URL || !!C.DB_PASSWORD_FILE);
+    if (!targetReady) throw bad('Configuration de base incomplète : renseignez DB_HOST, DB_USER et DB_PASSWORD_FILE.');
   }
   for (const [f, k] of [['ddnsInterval', 'DDNS_INTERVAL'], ['statsDays', 'STATS_DAYS'], ['dbFlushInterval', 'DB_FLUSH_INTERVAL']]) {
     if (b[f] === undefined) continue;
@@ -100,8 +144,15 @@ async function test(b) {
   out.metrics = await testMetrics(parseMetrics(g('METRICS_URLS', C.METRICS_URLS)));
   const name = g('CROWDSEC_CONTAINER', C.CROWDSEC_CONTAINER);
   out.container = { name, ...(await runtime.probe(name)) };
-  const db = g('DB_CONTAINER', C.DB_CONTAINER);
-  if (db) out.dbContainer = { name: db, ...(await runtime.probe(db)) };
+  const dbType = g('DB_TYPE', C.DB_TYPE), dbHost = g('DB_HOST', C.DB_HOST), dbPort = g('DB_PORT', C.DB_PORT);
+  if (dbHost) {
+    out.db = {
+      name: `${dbHost}:${dbPort}`,
+      ...(dbType === 'postgres' || dbType === 'mysql'
+        ? await runtime.probe(dbHost, 'db', { host: dbHost, port: dbPort })
+        : { ok: false, error: 'DB_TYPE non pris en charge' }),
+    };
+  }
   return out;
 }
 async function save(b) {
@@ -116,7 +167,7 @@ async function save(b) {
   await store.save('connection.json', saved);
   if (lapiChanged || p.LAPI_BOUNCER_KEY !== undefined) { lapi.resetConnection(); lapi.clearCache(); }
   if (p.CROWDSEC_CONTAINER !== undefined) runtime.health.at = 0;        // revérifie le nouveau conteneur
-  if (p.DB_CONTAINER !== undefined) dbflush.changed();
+  if (['DB_TYPE', 'DB_HOST', 'DB_PORT', 'DB_USER', 'DB_NAME', 'DB_FLUSH_ENABLED'].some(k => p[k] !== undefined)) dbflush.changed();
   return view();
 }
 module.exports = { view, test, save, _: { normalize, maskUrl } };

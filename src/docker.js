@@ -3,7 +3,7 @@
 const http = require('http');
 const fs = require('fs');
 const C = require('./config');
-const { redact, bad } = require('./util');
+const { redact, bad, probeHost } = require('./util');
 
 const health = { ok: null, at: 0, err: '' };
 const MAX_BODY = 32 * 1024 * 1024;     // sortie Docker maximale acceptée (hub list peut dépasser 1 Mo)
@@ -76,7 +76,8 @@ function guard(container) {
 }
 async function execCmd(container, cmd, tty, timeout) {
   guard(container);
-  const c = await dk('POST', `/containers/${encodeURIComponent(container)}/exec`, { AttachStdout: true, AttachStderr: true, Tty: tty, Cmd: cmd }, timeout);
+  const body = { AttachStdout: true, AttachStderr: true, Tty: tty, Cmd: cmd };
+  const c = await dk('POST', `/containers/${encodeURIComponent(container)}/exec`, body, timeout);
   if (c.code === 404) throw new Error(`Conteneur "${container}" introuvable (HTTP 404)`);
   if (c.code === 409) throw new Error(`Conteneur "${container}" arrêté`);
   if (c.code !== 201) throw new Error('Docker exec: ' + c.body.toString().slice(0, 300));
@@ -123,29 +124,6 @@ async function cscliJson(args, { timeout = 60000 } = {}) {
     if (!e.status) { Object.assign(health, { ok: false, at: Date.now(), err: redact(e.message).slice(0, 300) }); e.status = 502; }
     throw e;
   }
-}
-
-/**
- * Run a command (argument array, no shell) in any container, without TTY.
- * Returns { stdout, stderr, exitCode } and never throws on a non-zero exit code.
- */
-async function execIn(container, cmd, { timeout = 60000 } = {}) {
-  needSocket();
-  const { body, exitCode } = await execSlot(() => execCmd(container, cmd, false, timeout));
-  const d = demux(body) || { stdout: body.toString('utf8'), stderr: '' };
-  return { ...d, exitCode };
-}
-
-/** Container environment as an object (Config.Env), or null if the container does not exist. */
-async function containerEnv(container) {
-  needSocket();
-  guard(container);
-  const r = await dk('GET', `/containers/${encodeURIComponent(container)}/json`, null, 10000);
-  if (r.code === 404) return null;
-  if (r.code !== 200) throw new Error(`Docker inspect ${container}: HTTP ${r.code}`);
-  const env = {};
-  for (const kv of JSON.parse(r.body).Config?.Env || []) { const i = kv.indexOf('='); if (i > 0) env[kv.slice(0, i)] = kv.slice(i + 1); }
-  return env;
 }
 
 /**
@@ -211,8 +189,17 @@ async function check() {
   return health;
 }
 
-/** Vérifie qu'un conteneur existe et tourne (test du nom choisi dans Paramètres). */
-async function probe(name) {
+/** Vérifie qu'un conteneur existe et tourne (test du nom choisi dans Paramètres).
+ *  Pour PostgreSQL / MySQL / MariaDB (`kind === 'db'`), teste DB_HOST:DB_PORT par TCP : le client
+ *  tourne localement dans le conteneur UI et aucun conteneur n'est ciblé pour la base. */
+async function probe(name, kind = '', opts = {}) {
+  if (kind === 'db' && (C.DB_TYPE === 'mysql' || C.DB_TYPE === 'postgres')) {
+    const host = opts.host === undefined ? C.DB_HOST : opts.host;
+    const port = opts.port === undefined ? C.DB_PORT : opts.port;
+    if (!host) return { ok: false, code: 'missing', error: 'DB_HOST non défini' };
+    const ok = await probeHost(host, port);
+    return ok ? { ok: true, image: `${host}:${port}` } : { ok: false, code: 'unreachable', error: `connexion à ${host}:${port} impossible` };
+  }
   if (!socketExists()) return { ok: false, code: 'socket', error: 'Socket Docker introuvable' };
   if (!C.conn.allowed(name)) return { ok: false, code: 'denied', error: 'non autorisé (ALLOWED_CONTAINERS)' };
   try {
@@ -222,4 +209,4 @@ async function probe(name) {
     const j = JSON.parse(r.body); return j.State?.Running ? { ok: true, image: j.Config?.Image || '' } : { ok: false, code: 'stopped', error: 'arrêté' };
   } catch (e) { return { ok: false, error: redact(e.message).slice(0, 120) }; }
 }
-module.exports = { cscli, cscliJson, execIn, containerEnv, reload, readFile, demux, socketExists, needSocket, check, probe, health };
+module.exports = { cscli, cscliJson, reload, readFile, demux, socketExists, needSocket, check, probe, health };

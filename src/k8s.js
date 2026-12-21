@@ -14,7 +14,7 @@ const fs = require('fs');
 const https = require('https');
 const tls = require('tls');
 const C = require('./config');
-const { redact, bad } = require('./util');
+const { redact, bad, probeHost } = require('./util');
 
 const health = { ok: null, at: 0, err: '' };
 const MAX_BODY = 32 * 1024 * 1024;   // même plafond que le backend Docker (hub list peut dépasser 1 Mo)
@@ -218,25 +218,6 @@ async function cscliJson(args, { timeout = C.K8S_TIMEOUT } = {}) {
   }
 }
 
-/** Exécute une commande dans un pod donné (DB_CONTAINER, etc.) sans TTY. */
-async function execIn(pod, cmd, { timeout = C.K8S_TIMEOUT } = {}) {
-  const r = await execPod(pod, cmd, false, timeout);
-  return { stdout: r.stdout.toString('utf8'), stderr: r.stderr.toString('utf8'), exitCode: r.exitCode };
-}
-
-/** Variables d'environnement d'un pod (printenv), ou null si le pod n'existe pas. */
-async function containerEnv(pod) {
-  const p = await getPod(pod);
-  if (!p) return null;
-  const r = await execPod(pod, ['printenv'], false, 10000);
-  const env = {};
-  for (const line of r.stdout.toString('utf8').split('\n')) {
-    const i = line.indexOf('=');
-    if (i > 0) env[line.slice(0, i)] = line.slice(i + 1);
-  }
-  return env;
-}
-
 /**
  * Redémarre CrowdSec en supprimant le pod : le Deployment (ou le StatefulSet) le recrée.
  * (Un conteneur ne peut pas être relancé seul via l'API Kubernetes.)
@@ -282,8 +263,17 @@ async function check() {
   return health;
 }
 
-/** Vérifie qu'un pod (ou un nom de workload/label) existe et tourne — bouton « Test » des Paramètres. */
-async function probe(name) {
+/** Vérifie qu'un pod (ou un nom de workload/label) existe et tourne — bouton « Test » des Paramètres.
+ *  Pour PostgreSQL / MySQL / MariaDB (`kind === 'db'`), teste DB_HOST:DB_PORT par TCP : le client
+ *  tourne localement dans le conteneur UI/broker et aucun pod n'est ciblé pour la base. */
+async function probe(name, kind = '', opts = {}) {
+  if (kind === 'db' && (C.DB_TYPE === 'mysql' || C.DB_TYPE === 'postgres')) {
+    const host = opts.host === undefined ? C.DB_HOST : opts.host;
+    const port = opts.port === undefined ? C.DB_PORT : opts.port;
+    if (!host) return { ok: false, code: 'missing', error: 'DB_HOST non défini' };
+    const ok = await probeHost(host, port);
+    return ok ? { ok: true, image: `${host}:${port}` } : { ok: false, code: 'unreachable', error: `connexion à ${host}:${port} impossible` };
+  }
   if (!socketExists()) return { ok: false, code: 'socket', error: 'Service account Kubernetes introuvable' };
   const image = p => p?.spec?.containers?.[0]?.image || '';
   try {
@@ -301,4 +291,4 @@ async function probe(name) {
   } catch (e) { return { ok: false, error: redact(e.message).slice(0, 120) }; }
 }
 
-module.exports = { cscli, cscliJson, cscliRaw, execIn, containerEnv, reload, readFile, socketExists, needSocket, check, probe, health };
+module.exports = { cscli, cscliJson, cscliRaw, reload, readFile, socketExists, needSocket, check, probe, health };

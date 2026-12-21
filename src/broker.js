@@ -19,6 +19,8 @@ const http = require('http');
 const crypto = require('crypto');
 const C = require('./config');
 const k8s = require('./k8s');
+const { readPassword } = require('./dbsecret');
+const { runLocal } = require('./localexec');
 const { redact, bad } = require('./util');
 
 const PORT = Number(process.env.BROKER_PORT) > 0 ? Number(process.env.BROKER_PORT) : 3100;
@@ -45,26 +47,47 @@ function validCscliArgs(args) {
     && !args.some(a => DENY_ARG.has(a));
 }
 
-const POD_RE = /^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$/;
-const validPod = p => typeof p === 'string' && POD_RE.test(p);
-
-/* execIn: only printenv (internal) and the dbflush psql purge are allowed, with the exact argument
- * shape built by src/dbflush.js. Any extra option (-c, -f, -o, ...) or a second statement is refused. */
-const PG_IDENT = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,62}$/;
-const PURGE_SQL = /^DELETE FROM decisions WHERE until < now\(\) - interval '\d{1,6} hours'( AND origin NOT IN \('[A-Za-z0-9_.:\/-]{1,64}'(,'[A-Za-z0-9_.:\/-]{1,64}')*\))?;$/;
+/* /run: only the decisions purge is allowed, with the exact argument shapes built by src/dbflush.js.
+ * Any extra option (-c, -f, -o, ...) or second statement is refused. Both psql and mysql/mariadb run
+ * locally in the broker container: host, port, user and database in argv must match the broker's own
+ * DB_HOST/DB_PORT/DB_USER/DB_NAME (so the database password cannot be sent to another host), and the
+ * password is read from DB_PASSWORD_FILE and set as PGPASSWORD/MYSQL_PWD in the child process
+ * environment (never in argv, never accepted from the UI request). No pod exec for databases. */
+const DB_IDENT = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,62}$/;
+const DB_HOST = /^[A-Za-z0-9][A-Za-z0-9.:_-]{0,252}$/;
+const PG_PURGE_SQL = /^DELETE FROM decisions WHERE until < now\(\) - interval '\d{1,6} hours'( AND origin NOT IN \('[A-Za-z0-9_.:\/-]{1,64}'(,'[A-Za-z0-9_.:\/-]{1,64}')*\))?;$/;
+const MYSQL_PURGE_SQL = /^DELETE FROM decisions WHERE `until` < UTC_TIMESTAMP\(\) - INTERVAL \d{1,6} HOUR( AND origin NOT IN \('[A-Za-z0-9_.:\/-]{1,64}'(,'[A-Za-z0-9_.:\/-]{1,64}')*\))?; SELECT ROW_COUNT\(\);$/;
+function dbTarget() {
+  const user = C.DB_USER || (C.DB_TYPE === 'postgres' ? 'postgres' : 'root');
+  const db = C.DB_NAME || (C.DB_TYPE === 'postgres' ? user : 'crowdsec');
+  return { user, db };
+}
 function validExecCmd(cmd) {
   if (!Array.isArray(cmd) || !cmd.every(a => typeof a === 'string' && a.length <= 4096 && !a.includes('\0'))) return false;
-  if (cmd.length === 1 && cmd[0] === 'printenv') return true;
-  return cmd.length === 9
-    && cmd[0] === 'psql' && cmd[1] === '-U' && PG_IDENT.test(cmd[2])
-    && cmd[3] === '-d' && PG_IDENT.test(cmd[4])
-    && cmd[5] === '-v' && cmd[6] === 'ON_ERROR_STOP=1'
-    && cmd[7] === '-Atc' && PURGE_SQL.test(cmd[8]);
+  if (!C.DB_HOST || !DB_HOST.test(C.DB_HOST) || !C.DB_USER || !C.DB_PASSWORD_FILE) return false;
+  const port = String(C.DB_PORT), { user, db } = dbTarget();
+  if (C.DB_TYPE === 'postgres') {
+    return cmd.length === 13
+      && cmd[0] === 'psql'
+      && cmd[1] === '-h' && cmd[2] === C.DB_HOST
+      && cmd[3] === '-p' && cmd[4] === port
+      && cmd[5] === '-U' && cmd[6] === user && DB_IDENT.test(cmd[6])
+      && cmd[7] === '-d' && cmd[8] === db && DB_IDENT.test(cmd[8])
+      && cmd[9] === '-v' && cmd[10] === 'ON_ERROR_STOP=1'
+      && cmd[11] === '-Atc' && PG_PURGE_SQL.test(cmd[12]);
+  }
+  if (C.DB_TYPE === 'mysql') {
+    return cmd.length === 13
+      && (cmd[0] === 'mysql' || cmd[0] === 'mariadb')
+      && cmd[1] === '--batch' && cmd[2] === '--skip-column-names'
+      && cmd[3] === '-h' && cmd[4] === C.DB_HOST
+      && cmd[5] === '-P' && cmd[6] === port
+      && cmd[7] === '-u' && cmd[8] === user && DB_IDENT.test(cmd[8])
+      && cmd[9] === '-D' && cmd[10] === db && DB_IDENT.test(cmd[10])
+      && cmd[11] === '-e' && MYSQL_PURGE_SQL.test(cmd[12]);
+  }
+  return false;
 }
-
-/* Pods the broker may exec into or read the environment of: only the configured database pod
- * (DB_CONTAINER on the broker container). Everything else in the namespace is refused. */
-const allowedPod = p => typeof p === 'string' && POD_RE.test(p) && !!C.DB_CONTAINER && p === C.DB_CONTAINER;
 
 /* readFile : uniquement sous /etc/crowdsec (les YAML d'items du hub lus par l'interface). */
 const validPath = p => typeof p === 'string' && p.startsWith('/etc/crowdsec/')
@@ -114,14 +137,13 @@ async function route(req, res) {
       return send(res, 200, { stdout: r.stdout.toString('utf8'), stderr: r.stderr.toString('utf8'), exitCode: r.exitCode });
     }
     if (url.pathname === '/run') {
-      if (!allowedPod(b.pod) || !validExecCmd(b.cmd)) { audit('refus exec', redact(String((b.cmd || [])[0] || '?')).slice(0, 40)); return send(res, 403, { error: 'Exécution refusée par le broker' }); }
-      const r = await k8s.execIn(b.pod, b.cmd, { timeout: clTimeout(b.timeout) });
-      audit('exec', redact(String(b.cmd[0])).slice(0, 40));
+      if (b.stdin !== undefined || !validExecCmd(b.cmd)) { audit('refus exec', redact(String((b.cmd || [])[0] || '?')).slice(0, 40)); return send(res, 403, { error: 'Exécution refusée par le broker' }); }
+      // Local client (image ships postgresql-client and mariadb-client) against DB_HOST; no pod exec.
+      const passwordEnv = b.cmd[0] === 'psql' ? 'PGPASSWORD' : 'MYSQL_PWD';
+      const env = { [passwordEnv]: readPassword(C.DB_PASSWORD_FILE) };
+      const r = await runLocal(b.cmd, { env, timeout: clTimeout(b.timeout) });
+      audit('exec local', redact(String(b.cmd[0])).slice(0, 40));
       return send(res, 200, r);
-    }
-    if (url.pathname === '/container-env') {
-      if (!allowedPod(b.pod)) { audit('refus container-env', redact(String(b.pod || '')).slice(0, 80)); return send(res, 403, { error: 'Pod refusé par le broker' }); }
-      return send(res, 200, { env: await k8s.containerEnv(b.pod) });
     }
     if (url.pathname === '/read-file') {
       if (!validPath(b.path)) { audit('refus read-file', redact(String(b.path || '')).slice(0, 80)); return send(res, 403, { error: 'Fichier refusé par le broker' }); }
@@ -133,7 +155,7 @@ async function route(req, res) {
       return send(res, 200, await k8s.reload());
     }
     if (url.pathname === '/probe') {
-      return send(res, 200, await k8s.probe(typeof b.name === 'string' ? b.name : ''));
+      return send(res, 200, await k8s.probe(typeof b.name === 'string' ? b.name : '', b.kind === 'db' ? 'db' : ''));
     }
     return send(res, 404, { error: 'Route inconnue' });
   } catch (e) {
@@ -152,4 +174,4 @@ function start() {
 
 if (require.main === module) start();
 
-module.exports = { start, validCscliArgs, validExecCmd, validPath, validPod, allowedPod };
+module.exports = { start, validCscliArgs, validExecCmd, validPath };

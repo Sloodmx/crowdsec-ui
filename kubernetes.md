@@ -50,8 +50,6 @@ name can change when it is recreated.
 | Docker backend | Kubernetes backend |
 |---|---|
 | `cscli` / `cscliJson` (Docker exec API, TTY/non-TTY) | `pods/exec` WebSocket; stdout = channel 1, stderr = channel 2, exit code from the channel-3 status frame. Same error semantics (502 on non-zero for `cscli`, `{stdout, stderr, exitCode}` for `cscliJson`). |
-| `execIn(container, cmd)` | `pods/exec` in the named pod (`DB_CONTAINER` is a pod name here). |
-| `containerEnv` (inspect `Config.Env`) | `printenv` in the pod. |
 | `readFile` (Docker archive API / tar) | `cat` via exec. |
 | `reload` (Docker restart + wait) | **Delete the pod** and wait for a new ready pod (different UID) — the Deployment/StatefulSet recreates it. |
 | `check` / `probe` (inspect container) | Pod `get`/`list` by name or label selector. |
@@ -98,17 +96,24 @@ container, a broker variant was added and is what runs in production:
   UI uses (`machines`, `bouncers`, `hub`, `collections`, `parsers`, `scenarios`,
   `postoverflows`, `contexts`, `appsec-configs`, `appsec-rules`, `simulation`,
   `console`, `capi`, `metrics`, `decisions`, `allowlists`, `version`);
-  `--config`/`-c`/`--dsn` refused anywhere; arbitrary pod exec refused except
-  `printenv` and the decisions-purge `psql … "-Atc", "DELETE FROM decisions …"`;
-  file reads restricted to `/etc/crowdsec/…` with no `..`; pod names validated.
-  Target pod is always the CrowdSec pod resolved by the k8s backend.
+  `--config`/`-c`/`--dsn` refused anywhere; file reads restricted to
+  `/etc/crowdsec/…` with no `..`; target pod for `cscli` is always the CrowdSec
+  pod resolved by the k8s backend.
+- Database decisions purge: the client (`psql` or `mysql`/`mariadb`) runs locally
+  in the UI or broker container over TCP to `DB_HOST`/`DB_PORT` (the image ships
+  `postgresql-client` and `mariadb-client`); no database pod/container exec or
+  `DB_CONTAINER` is involved. In broker mode the broker validates the exact local
+  client argv (host/port/user/database must match its own
+  `DB_HOST`/`DB_PORT`/`DB_USER`/`DB_NAME`), reads `DB_PASSWORD_FILE` itself and
+  sets `PGPASSWORD` or `MYSQL_PWD` in the child process environment (never argv).
+  Request-supplied `stdin`/password data is refused.
 - UI side: `src/broker-client.js` implements the same backend interface over
   HTTP to `BROKER_URL`; `src/runtime.js` picks it first when `BROKER_URL` is
   set. Health reports backend `kubernetes-broker`.
 
 Verified against the live cluster (direct broker+client test, then in
 production): positives (`cscli version`, decisions JSON, `readFile`,
-`containerEnv`, `probe`, `reload` ~11 s) all work; negatives return
+`probe`, `reload` ~11 s) all work; negatives return
 `401` (no/wrong token) / `403` (`sh`, `cscli config`, `decisions --config`,
 `exec sh`, `read-file /etc/passwd`). The old UI service account/Role/RoleBinding
 were deleted from the cluster; only `crowdsec-ui-broker` retains
@@ -138,13 +143,20 @@ The UI is deployed in the `crowdsec` namespace at
 `./deploy-manifest.sh crowdsec-ui`):
 
 - `rbac.yml.j2` — ServiceAccount/Role/RoleBinding `crowdsec-ui-broker` (rules
-  above; only the broker sidecar may use them — see *Exec broker*).
+  above; only the broker sidecar may use them — see *Exec broker*). MySQL/MariaDB
+  does not need `pods/exec` or RBAC on the database namespace.
 - `deployment.yml.j2` — two containers from the same image: the UI
   (`BROKER_URL=http://127.0.0.1:3100`, no SA token mounted) and the
   `cscli-broker` sidecar (`serviceAccountName: crowdsec-ui-broker`,
   `automountServiceAccountToken: false`, projected token mounted only in the
-  sidecar, `runAsUser: 1001`). LAPI at
-  `http://crowdsec-service.crowdsec.svc.cluster.local:8080`.
+  sidecar, `runAsUser: 1001`). For the decisions purge, the `mysql-crowdsec` secret is
+  mounted only in the `cscli-broker` container and `DB_PASSWORD_FILE` points at its
+  password key; set `DB_TYPE=mysql`, `DB_HOST=mariadb.infrastructure` (the Service DNS
+  name, `<service>.<namespace>`) and `DB_PORT` if needed on the broker and UI. No
+  `DB_CONTAINER` is needed. The client runs locally in the image (ships
+  `postgresql-client` and `mariadb-client`) over TCP to `DB_HOST`, so the MariaDB pod in
+  `infrastructure` needs no extra Role/RoleBinding.
+  LAPI at `http://crowdsec-service.crowdsec.svc.cluster.local:8080`.
 - LAPI `trusted_ips` includes the pod CIDR `10.42.0.0/16`
   (`crowdsec_lapi_trusted_ips` → `config.yaml.local`), applied with
   `./deploy-chart.sh crowdsec`. Without it the LAPI `403`s admin deletes from
@@ -178,7 +190,7 @@ then in production:
 - `cscli version` → `v1.8.2-3d369d64`, exit 0; `cscliJson decisions list -o json` parses.
 - Bad flag → exit 1, stderr preserved, `cscli` throws 502, health updated.
 - `readFile` on existing file (1263 bytes) and missing file (`null`).
-- `containerEnv` → 53 variables; `probe` by pod name and by workload name.
+- `probe` by pod name and by workload name.
 - `reload` → pod deleted and recreated (~11–12 s), new UID, cscli works after.
 - In-cluster smoke test (scratch pod, then production pod):
   - `GET /api/health` → 200, `docker.backend: "kubernetes"`, `ok: true`, LAPI ok

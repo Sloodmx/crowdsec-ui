@@ -130,7 +130,7 @@ These pages run `cscli` inside the CrowdSec container, so they need the Docker s
 
 ### Operations
 
-- **Connection settings:** LAPI URL, machine ID and password, LAPI bouncer key, CrowdSec container name, DDNS interval, history retention and Prometheus metrics URLs can be edited in *Settings*. Values saved there override the environment variables and apply without a restart. The LAPI login is tested before saving, and *Test* checks the LAPI, the CrowdSec container and every metrics URL. Lowering the retention asks for confirmation (older history is deleted). Secrets are never sent back to the browser.
+- **Connection settings:** LAPI URL, machine ID and password, LAPI bouncer key, CrowdSec container name, DDNS interval, history retention and Prometheus metrics URLs can be edited in *Settings*. Values saved there override the environment variables and apply without a restart. The LAPI login is tested before saving, and *Test* checks the LAPI, the CrowdSec container, every metrics URL and the database target (TCP). Lowering the retention asks for confirmation (older history is deleted). The decisions-purge on/off toggle, interval and database target can also be edited there (the database password still comes only from `DB_PASSWORD_FILE`). Secrets are never sent back to the browser.
 - **Health panel:** LAPI connectivity and response time, Docker or Kubernetes / `cscli` access, last statistics collection, DDNS status and blocklist import status.
 - **Read-only mode:** for the whole instance (`READ_ONLY=true`), or for a dedicated viewer account.
 - **Audit log** of every change, in JSON Lines format.
@@ -183,8 +183,13 @@ services:
       AUDIT_FILE: "/data/audit.log"
       TZ: "America/Toronto"                          # weekly report schedule
       METRICS_URLS: "Pi5=http://192.168.0.10:6060/metrics;VPS=http://10.0.0.2:6060/metrics"
-      # DB_CONTAINER: "crowdsec-db"                   # only with an external PostgreSQL database
-      # ALLOWED_CONTAINERS: "crowdsec-db"             # required for any container picked in Settings
+      # DB_TYPE: "postgres"                            # postgres (default) or mysql (MariaDB too)
+      # DB_HOST: "crowdsec-db"                         # database host: Docker service/container name or Kubernetes Service DNS
+      # DB_PORT: "5432"                                # default: 5432 for postgres, 3306 for mysql/mariadb
+      # DB_USER: "postgres"
+      # DB_NAME: "postgres"
+      # DB_PASSWORD_FILE: "/run/secrets/crowdsec-db"   # mounted secret file, never the password itself
+      # ALLOWED_CONTAINERS: ""                         # other containers the UI may exec into (required if picked in Settings)
       # COOKIE_SECURE: "true"                         # only if the UI is opened over HTTPS
 ```
 
@@ -196,11 +201,11 @@ docker compose up -d
 
 **4. Open** `http://<host>:3000` and sign in with `AUTH_USER` / `AUTH_PASS`.
 
-The connection values (LAPI URL, machine, bouncer key, metrics URLs) can also be changed later from **Settings → CrowdSec connection**.
+The connection values (LAPI URL, machine, bouncer key, metrics URLs, and the decisions-purge toggle/database target) can also be changed later from **Settings → CrowdSec connection**. In broker mode the database target is pinned by the broker's environment variables and the target fields are read-only in Settings.
 
 > Put the UI behind a reverse proxy with TLS if it is reachable from outside your LAN: without HTTPS, the password and the session cookie travel in clear text. Set `TRUST_PROXY=true` and `ALLOWED_HOSTS` in that case.
 
-> **Upgrading to 3.11:** the UI now only acts on allowed containers. `CROWDSEC_CONTAINER` and `DB_CONTAINER` from the environment are allowed automatically. If you picked a container in **Settings → CrowdSec connection** (for example the PostgreSQL container for the decision purge), add it to `ALLOWED_CONTAINERS`, otherwise the purge and Docker actions on it are refused.
+> **Upgrading to 3.11:** the UI now only acts on allowed containers. `CROWDSEC_CONTAINER` from the environment is allowed automatically. If you picked a container in **Settings → CrowdSec connection**, add it to `ALLOWED_CONTAINERS`, otherwise Docker actions on it are refused. The decisions purge no longer uses container/pod exec: configure `DB_HOST`/`DB_PORT`/`DB_USER`/`DB_NAME` and `DB_PASSWORD_FILE` instead of `DB_CONTAINER`.
 
 ---
 
@@ -247,12 +252,12 @@ subjects:
 
 Set `serviceAccountName: crowdsec-ui` on the UI pod. The CrowdSec pod is found by label (`CROWDSEC_LABEL_SELECTOR`, default `k8s-app=crowdsec,type=lapi`), so the name can change when the pod is recreated.
 
-**Recommended: cscli broker sidecar.** `pods/exec` is effectively a shell in the CrowdSec pod, so a softer option is to keep those rights out of the UI container entirely: run the same image as a second container in the pod (`command: ["node", "src/broker.js"]`), mount the service-account token **only in that container** (projected volume; `automountServiceAccountToken: false` on the pod, nothing mounted in the UI container), and point the UI at it with `BROKER_URL=http://127.0.0.1:3100` and a shared `BROKER_TOKEN` secret. The broker binds localhost only, authenticates with the token, and enforces a strict allowlist — only the `cscli` families the UI uses (`machines`, `bouncers`, `hub`, `collections`, `parsers`, `scenarios`, `postoverflows`, `contexts`, `appsec-configs`, `appsec-rules`, `simulation`, `console`, `capi`, `metrics`, `decisions`, `allowlists`, `version`), no `--config`/`--dsn` redirection, file reads only under `/etc/crowdsec/`, pod execs only for `printenv` or the decisions-purge `psql` — and audit-logs every call (subcommand and exit code, never arguments). A compromised UI can then only request those allowlisted operations on the CrowdSec pod: no arbitrary command, no access to other pods, and the Health panel shows `kubernetes-broker` as backend. The broker shares the pod's service account (Kubernetes service accounts are pod-scoped), so container-level separation relies on the token volume being mounted only in the broker container, plus a different `runAsUser` and dropped capabilities there.
+**Recommended: cscli broker sidecar.** `pods/exec` is effectively a shell in the CrowdSec pod, so a softer option is to keep those rights out of the UI container entirely: run the same image as a second container in the pod (`command: ["node", "src/broker.js"]`), mount the service-account token **only in that container** (projected volume; `automountServiceAccountToken: false` on the pod, nothing mounted in the UI container), and point the UI at it with `BROKER_URL=http://127.0.0.1:3100` and a shared `BROKER_TOKEN` secret. The broker binds localhost only, authenticates with the token, and enforces a strict allowlist — only the `cscli` families the UI uses (`machines`, `bouncers`, `hub`, `collections`, `parsers`, `scenarios`, `postoverflows`, `contexts`, `appsec-configs`, `appsec-rules`, `simulation`, `console`, `capi`, `metrics`, `decisions`, `allowlists`, `version`), no `--config`/`--dsn` redirection, file reads only under `/etc/crowdsec/`, pod execs only for `cscli` (plus `cat` for hub YAML); and the decisions purge runs locally in the broker container against `DB_HOST` with an exact allowlisted `psql` or `mysql`/`mariadb` argv — and audit-logs every call (subcommand and exit code, never arguments). The image ships `postgresql-client` and `mariadb-client`; the broker reads `DB_PASSWORD_FILE` itself and passes it via `PGPASSWORD` or `MYSQL_PWD` in the local client environment, so the password never enters the UI container, argv or logs. A compromised UI can then only request those allowlisted operations on the CrowdSec pod: no arbitrary command, no access to other pods, and the Health panel shows `kubernetes-broker` as backend. The broker shares the pod's service account (Kubernetes service accounts are pod-scoped), so container-level separation relies on the token volume being mounted only in the broker container, plus a different `runAsUser` and dropped capabilities there.
 
 - `cscli` runs in the first ready matching pod, in container `crowdsec`, `crowdsec-lapi` or `lapi` (detected automatically; `CROWDSEC_K8S_CONTAINER` overrides it, `CROWDSEC_POD` pins a pod name).
 - *Restart CrowdSec* deletes the pod: its Deployment or StatefulSet recreates it, and the UI waits until a new pod is ready.
-- `DB_CONTAINER` is a pod name instead of a Docker container name.
-- With the broker, set `DB_CONTAINER` on the **broker** container too: it is the only pod the broker will exec into (`psql` purge) or read the environment of; any other pod is refused.
+- The decisions purge is uniform for PostgreSQL and MySQL/MariaDB in both Docker and Kubernetes: the image ships `psql` and `mariadb-client`/`mysql`, and the local client runs in the UI or broker container and connects over TCP to `DB_HOST` / `DB_PORT`, for example `DB_HOST=crowdsec-db` in Docker Compose or `DB_HOST=mariadb.infrastructure` (the `<service>.<namespace>` Service DNS name) in Kubernetes. No container/pod exec, `DB_CONTAINER`, database RBAC or `pods/exec` is involved.
+- With the broker, set the same database settings on the **broker** container too: `DB_TYPE`, `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_NAME` and `DB_PASSWORD_FILE` (the broker runs the client locally and reads the mounted secret itself). The broker pins the target in its allowlist, so in broker mode the target fields are read-only in Settings; once the target is complete, the purge toggle and interval remain editable. The Settings probe tests `DB_HOST:DB_PORT` by TCP.
 - The LAPI must accept deletions from the pod network: add the pod CIDR to `api.server.trusted_ips` (for k3s, `10.42.0.0/16`), otherwise the 403 fallback runs `cscli` in the pod.
 
 ---
@@ -321,8 +326,12 @@ All settings are environment variables. Only the LAPI credentials are mandatory.
 | `CTI_CACHE_DAYS` | `7` | How long a CTI result is reused without a new lookup. |
 | `TZ` | (UTC) | Time zone of the server, used for the weekly report schedule. |
 | `DDNS_INTERVAL` ⚙ | `300` | Seconds between DNS re-resolutions (minimum 30). |
-| `DB_CONTAINER` ⚙ | *(empty)* | CrowdSec PostgreSQL container name (can also be enabled / disabled in Settings → CrowdSec connection). Only useful if CrowdSec stores its data in an external PostgreSQL database, not with the default SQLite. When set, expired decisions are purged every `DB_FLUSH_INTERVAL` seconds (CrowdSec's `db_config.flush` only prunes alerts, so expired blocklist decisions pile up and slow down bouncers). Uses the Docker socket and the container's local trust, no password needed. |
-| `ALLOWED_CONTAINERS` | *(empty)* | Extra container names (comma-separated) the UI may exec into, inspect or restart through the Docker socket. `CROWDSEC_CONTAINER` and `DB_CONTAINER` from the environment are always allowed. A container chosen in Settings must be in this list, so a stolen admin session cannot target unrelated containers. **Upgrade note:** if you set the CrowdSec or database container only in Settings, add it here. |
+| `DB_TYPE` ⚙ | `postgres` | Database engine for the purge: `postgres` or `mysql` (`mariadb` and `postgresql` are accepted aliases). Editable in Settings outside broker mode. |
+| `DB_HOST` / `DB_PORT` ⚙ | *(none)* / `5432` or `3306` | Database host and TCP port used by the local `psql` or `mysql`/`mariadb` client in the UI or broker container, in both Docker and Kubernetes. Setting `DB_HOST` is one of the required pieces (`DB_HOST`, `DB_USER`, and the password source `DB_PASSWORD_FILE` or broker secret); the purge stays disabled and its toggle cannot be enabled until they are all configured (leave `DB_HOST` empty if CrowdSec uses SQLite). Examples: `DB_HOST=crowdsec-db` (Docker Compose service/container name, reachable on the same Docker network) or `DB_HOST=mariadb.infrastructure` / `DB_HOST=crowdsec-db.crowdsec` (Kubernetes `<service>.<namespace>` Service DNS). `DB_PORT` defaults to `5432` for PostgreSQL and `3306` for MySQL/MariaDB. Editable in Settings outside broker mode; the broker pins these values from its own environment. |
+| `DB_USER` / `DB_NAME` ⚙ | *(none)* / `postgres` (PostgreSQL), `crowdsec` (MySQL) | Database user and name used by the purge client. `DB_USER` is required for the purge to be available; without it the purge stays disabled. `DB_NAME` defaults to `DB_USER` for PostgreSQL and `crowdsec` for MySQL/MariaDB. Editable in Settings outside broker mode. |
+| `DB_PASSWORD_FILE` | *(none)* | Path to a mounted secret file containing the database password (for example a Docker secret or a Kubernetes secret key), read on each purge. Required in direct Docker/Kubernetes modes for the purge to be available. Never set the password in Settings, in an environment variable value, in argv or in logs. The password is passed to the local client through `PGPASSWORD` (PostgreSQL) or `MYSQL_PWD` (MySQL/MariaDB) in its process environment, never argv. With the broker, mount the file in the **broker** container (it reads the secret itself). |
+| `DB_FLUSH_ENABLED` ⚙ | *(auto)* | Purge on/off toggle; defaults to enabled once the database target is fully configured, and can be turned off/on in Settings (saved override in `connection.json`). Set to `false` or `0` in the environment to start disabled. When the target is incomplete the purge is disabled and cannot be enabled. |
+| `ALLOWED_CONTAINERS` | *(empty)* | Extra container names (comma-separated) the UI may exec into, inspect or restart through the Docker socket. `CROWDSEC_CONTAINER` from the environment is always allowed. A container chosen in Settings must be in this list, so a stolen admin session cannot target unrelated containers. **Upgrade note:** if you set the CrowdSec container only in Settings, add it here. |
 | `DB_FLUSH_INTERVAL` ⚙ | `3600` | Seconds between purges (300 to 86400). One hour is recommended: frequent enough to keep the table small, rare enough to cost nothing. |
 | `DB_FLUSH_GRACE_HOURS` | `1` | Only decisions expired for more than this many hours are removed. |
 | `DB_FLUSH_KEEP_ORIGINS` | `crowdsec,cscli` | Decision origins never purged (local detections and manual bans keep their full history). |
@@ -335,6 +344,8 @@ All settings are environment variables. Only the LAPI credentials are mandatory.
 | `FEED_MAX_BYTES` | `26214400` | Maximum size of a downloaded blocklist (25 MB). |
 | `FEED_CONCURRENCY` | `3` | Blocklist feeds downloaded in parallel (1 to 8). |
 | `PORT` | `3000` | HTTP port inside the container. |
+
+**Decisions purge (PostgreSQL / MySQL / MariaDB):** set `DB_TYPE` (`postgres` by default, or `mysql`/`mariadb`), `DB_HOST`, `DB_USER`, optionally `DB_PORT`/`DB_NAME`, and mount the password as a file (`DB_PASSWORD_FILE`). The purge stays disabled and its toggle cannot be enabled until `DB_HOST`, `DB_USER` and the password source are configured; once configured, the toggle decides whether it runs. These values (except the password file path) and the on/off toggle can also be edited in **Settings → CrowdSec connection** in Docker and direct Kubernetes modes; in broker mode the broker's environment pins the database target while the toggle and interval remain editable. In both Docker and Kubernetes/broker mode, the image ships `postgresql-client` and `mariadb-client`; the client (`psql` or `mariadb`/`mysql`) runs locally in the UI (or broker) container and connects over TCP to `DB_HOST`/`DB_PORT` (e.g. `crowdsec-db` in Docker Compose or `mariadb.infrastructure` in Kubernetes). No container/pod exec or database container name is involved. The password is passed via `PGPASSWORD` or `MYSQL_PWD` in the client process environment, never argv. Each engine runs its own statement for expired rows (`now() - interval` for PostgreSQL, `UTC_TIMESTAMP() - INTERVAL` for MySQL/MariaDB) and still keeps `DB_FLUSH_KEEP_ORIGINS`.
 
 The server position is detected automatically from the public IP of the LAPI host, or from the container's own IP, via `ipwho.is` (no key required).
 
@@ -431,7 +442,7 @@ In short:
 - **Safe bans:** ranges broader than /8 (IPv4) or /32 (IPv6) are refused, and banning a range that contains your own IP needs an explicit confirmation (`"force": true` through the API).
 - **No third-party scripts:** D3 is bundled and TopoJSON is decoded by a small local module, so the Content-Security-Policy allows scripts from `'self'` only, with no inline handlers.
 - **Secrets:** the machine password, bouncer key, CTI key, notification tokens, custom header values and credentials inside metrics URLs are never returned to the browser, and are masked in logs and errors (`password: x`, `apiKey`, `X-Api-Key` and similar forms included). State files are written with mode `600`.
-- **Docker socket scope:** the UI only execs into, inspects or restarts the containers named in `CROWDSEC_CONTAINER`, `DB_CONTAINER` and `ALLOWED_CONTAINERS`. A container picked in *Settings* must be in that list, so a stolen admin session cannot use the socket against unrelated containers.
+- **Docker socket scope:** the UI only execs into, inspects or restarts the containers named in `CROWDSEC_CONTAINER` and `ALLOWED_CONTAINERS`. A container picked in *Settings* must be in that list, so a stolen admin session cannot use the socket against unrelated containers.
 - **Outbound requests:** the LAPI, metrics, blocklist feeds, notifications and the connection test never follow HTTP redirects, and cloud metadata addresses (including IPv4-mapped IPv6 forms) are refused.
 - **Container:** the provided `docker-compose.yml` runs with a read-only filesystem, `no-new-privileges` and no Linux capabilities.
 
@@ -629,7 +640,7 @@ The container runs with `cap_drop: ALL`, so it can only write to a `./data` fold
 
 | Version | Highlights |
 |---|---|
-| 3.11.0 | Security hardening: Docker actions limited to `ALLOWED_CONTAINERS`, outbound requests no longer follow redirects, per-account login lockout that also counts in-flight attempts, IPv4-mapped metadata URLs blocked, wider secret masking, `COOKIE_SECURE` option |
+| 3.11.0 | Security hardening: Docker actions limited to `ALLOWED_CONTAINERS`, outbound requests no longer follow redirects, per-account login lockout that also counts in-flight attempts, IPv4-mapped metadata URLs blocked, wider secret masking, `COOKIE_SECURE` option; uniform PostgreSQL/MySQL/MariaDB decisions purge with local TCP clients (`DB_HOST`/`DB_PORT`/`DB_USER`/`DB_NAME` and `DB_PASSWORD_FILE`) |
 | 3.10.3 | The refresh button waits for fresh LAPI data instead of returning the server cache |
 | 3.10 | Optional hourly purge of expired decisions in an external PostgreSQL database (`DB_CONTAINER`, toggle in Settings → CrowdSec connection) |
 | 3.9 | Metrics follow the selected period (counter snapshots every 5 minutes) |
