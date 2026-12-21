@@ -6,6 +6,7 @@ ENV NODE_ENV=production
 # mariadb-client + postgresql-client: local database clients for the decisions purge
 # (TCP to DB_HOST from the UI or broker container, never pod/container exec).
 RUN rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-* \
+    && apk upgrade --no-cache \
     && apk add --no-cache mariadb-client postgresql-client
 # Aucune dépendance npm : Node natif uniquement.
 COPY server.js ./
