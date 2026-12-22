@@ -39,7 +39,7 @@ try {
 } catch (e) { console.error('public/ introuvable :', e.message); }
 /* Version + anti-cache : index.html référence app.js?v=<empreinte>, donc tout nouveau déploiement
    force le navigateur à recharger les scripts et la feuille de style. */
-const VERSION = '3.11.0';
+const VERSION = '3.12.0';
 /* Pour index.html et login.html : références vers les ressources avec empreinte (?v=…) + version. */
 for (const page of ['/index.html', '/login.html']) {
   const idx = STATIC.get(page);
@@ -268,7 +268,7 @@ const server = http.createServer(async (req, res) => {
     if (!hostAllowed(req)) { res.writeHead(421, { ...SEC_HEADERS, 'Content-Type': 'text/plain' }); return res.end('Misdirected request'); }
     if (C.AUTH_USER && !C.AUTH_PASS) return send(res, 503, { error: 'AUTH_PASS manquant' });
     if (tooMany(ip)) { res.writeHead(429, { ...SEC_HEADERS, 'Retry-After': '600' }); return res.end(); }
-    const u = new URL(req.url, 'http://x');
+    let u; try { u = new URL(req.url, 'http://x'); } catch { throw bad('URL invalide'); }
     if (isSecure(req) && C.TRUST_PROXY) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
 
     /* ----- Connexion / déconnexion (accessibles sans session) ----- */
@@ -350,7 +350,8 @@ const server = http.createServer(async (req, res) => {
     const f = (u.pathname === '/login' ? STATIC.get('/login.html') : STATIC.get(u.pathname)) || STATIC.get('/index.html');
     if (!f) return send(res, 500, { error: 'index.html introuvable' });
     const gz = f.gz && /\bgzip\b/.test(req.headers['accept-encoding'] || '');
-    if (req.headers['if-none-match'] === f.etag) { res.writeHead(304, { ...SEC_HEADERS, ETag: f.etag }); return res.end(); }
+    // Weak comparison: a proxy that compresses the response turns "x" into W/"x".
+    if (String(req.headers['if-none-match'] || '').split(',').some(t => t.trim().replace(/^W\//, '') === f.etag)) { res.writeHead(304, { ...SEC_HEADERS, ETag: f.etag }); return res.end(); }
     res.writeHead(200, { ...SEC_HEADERS, 'Content-Type': f.type, 'Content-Security-Policy': CSP, 'Cache-Control': 'no-cache', ETag: f.etag, Vary: 'Accept-Encoding', ...(gz ? { 'Content-Encoding': 'gzip' } : {}) });
     res.end(req.method === 'HEAD' ? undefined : gz ? f.gz : f.body);
   } catch (e) {

@@ -25,10 +25,15 @@ function isoWeek(monKey) {
   const w = 1 + Math.round(((d - w1) / 864e5 - 3 + ((w1.getUTCDay() + 6) % 7)) / 7);
   return `${y}-W${String(w).padStart(2, '0')}`;
 }
-/** Lundi (clé) de la dernière semaine COMPLÈTE avant `now`, décalée de `back` semaines. */
+/**
+ * Lundi (clé) de la dernière semaine COMPLÈTE avant `now`, décalée de `back` semaines.
+ * Local calendar like the schedule (Monday 8:00 in Tokyo is still Sunday in UTC), unless the UTC week,
+ * which the history follows, is already over (Sunday evening in America).
+ */
 function lastMonday(now = Date.now(), back = 0) {
-  const d = new Date(now), wd = (d.getUTCDay() + 6) % 7;                                     // 0 = lundi
-  return dk(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()) - (wd + 7 * (1 + back)) * 864e5);
+  const d = new Date(now), day = Math.max(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()), Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+  const wd = (new Date(day).getUTCDay() + 6) % 7;                                            // 0 = lundi
+  return dk(day - (wd + 7 * (1 + back)) * 864e5);
 }
 const weekKeys = mon => [...Array(7)].map((_, i) => dk(Date.parse(mon + 'T12:00:00Z') + i * 864e5));
 function agg(days, ks) {
@@ -85,12 +90,24 @@ async function deliver(r) {
 function keep(r) {
   R.list = [r, ...R.list.filter(x => x.id !== r.id)].sort((a, b) => b.from.localeCompare(a.from)).slice(0, KEEP);
 }
+/** Last scheduled time at or before `now` (local time). */
+function lastSlot(now) {
+  const d = new Date(now), at = back => new Date(d.getFullYear(), d.getMonth(), d.getDate() - back, R.cfg.hour).getTime();
+  const back = ((d.getDay() + 6) % 7 + 8 - R.cfg.day) % 7;
+  return at(back) <= now ? at(back) : at(back + 7);
+}
+let wait = { id: '', t: 0 };
 const tick = singleFlight(async () => {
   if (!R.cfg.enabled) return;
-  const now = new Date();
-  if (((now.getDay() + 6) % 7) + 1 !== R.cfg.day || now.getHours() < R.cfg.hour) return;   // heure locale du serveur (TZ)
-  const mon = lastMonday(now.getTime()), id = isoWeek(mon);
-  if (R.sent === id) return;
+  const now = Date.now(), slot = lastSlot(now), mon = lastMonday(slot), id = isoWeek(mon), end = Date.parse(mon) + 7 * 864e5;
+  if (R.sent >= id || now < end) return;                                     // history days are UTC: wait until the last one is over
+  // A report missed while the server was off is caught up, but not one due before the schedule was set.
+  if (new Date(slot).toDateString() !== new Date(now).toDateString() && (R.from ? slot < R.from : !R.sent)) return;
+  await stats.collect();                                                     // hourly otherwise: the end of Sunday could be missing
+  if (stats.health.last < end) {                                             // LAPI not answering: retry for a day before sending what we have
+    if (wait.id !== id) wait = { id, t: now };
+    if (now - wait.t < 864e5) return;
+  }
   const r = build(mon); r.auto = true; keep(r);
   r.delivery = await deliver(r);
   R.sent = id; await save();
@@ -102,11 +119,13 @@ function get(id) { const r = R.list.find(x => x.id === id); if (!r) throw bad('R
 async function op(b) {
   if (b.op === 'config') {
     const ch = (Array.isArray(b.channels) ? b.channels : []).filter(notify.hasChannel).slice(0, 10);
+    const old = R.cfg;
     R.cfg = { enabled: b.enabled === true, day: intIn(b.day, 1, 1, 7), hour: intIn(b.hour, 8, 0, 23), channels: ch, lang: b.lang === 'en' ? 'en' : 'fr' };
+    if (R.cfg.enabled && (!old.enabled || old.day !== R.cfg.day || old.hour !== R.cfg.hour)) R.from = Date.now();
   } else if (b.op === 'generate') {
     const back = intIn(b.back, 0, 0, 52), r = build(lastMonday(Date.now(), back)); keep(r); await save(); return { ok: 1, id: r.id };
   } else if (b.op === 'send') {
-    const r = get(String(b.id || '')); if (!R.cfg.channels.length) throw bad('Aucun canal choisi pour les rapports');
+    const r = get(String(b.id || '')); if (!R.cfg.channels.some(notify.hasChannel)) throw bad('Aucun canal choisi pour les rapports');
     r.delivery = await deliver(r); await save();
     if (r.delivery.some(x => !x.ok)) throw bad('Échec de l\'envoi : ' + r.delivery.filter(x => !x.ok).map(x => x.error).join(', '), 502);
     return { ok: 1 };

@@ -19,6 +19,16 @@ async function ensureList(name) {
   if (!(l || []).some(x => x.name === name)) await docker.cscli(['allowlists', 'create', name, '-d', 'Géré par crowdsec-ui']);
 }
 
+/** Items of a list as CrowdSec has them ([] if the list is gone), or null if the LAPI cannot tell. */
+async function itemsOf(list) {
+  try { return (await getAL(true)).lists.find(l => l.name === list)?.items || []; } catch { return null; }
+}
+/** IPs of a DDNS entry it may remove: not used by another domain of the list, and not added by hand (description without « ddns: »). */
+function removable(e, ips, items) {
+  const others = new Set(DDNS.filter(x => x !== e && x.list === e.list).flatMap(x => x.ips || []));
+  return ips.filter(i => !others.has(i) && (!items || items.some(x => x.value === i && String(x.description || '').startsWith('ddns:'))));
+}
+
 async function syncDdns(e) {
   const look = async fam => {
     try { return { ok: true, ips: await (fam === 4 ? dns.resolve4 : dns.resolve6)(e.domain) }; }
@@ -30,15 +40,23 @@ async function syncDdns(e) {
   if (!ips.length) { e.error = 'Résolution DNS échouée'; return; }
   const partial = !r4.ok || !r6.ok;
   e.error = partial ? 'Résolution DNS partielle' : null;
-  const old = e.ips || [], add = ips.filter(i => !old.includes(i)), rm = old.filter(i => !ips.includes(i));
+  const old = e.ips || [], fresh = ips.filter(i => !old.includes(i));
+  // Each family is judged on its own answer: a failing AAAA lookup must not keep outdated IPv4 addresses, and vice versa.
+  const famOk = i => (i.includes(':') ? r6.ok : r4.ok), gone = old.filter(i => !ips.includes(i) && famOk(i));
+  const items = await itemsOf(e.list), have = i => (items ? items.some(x => x.value === i) : old.includes(i));
+  // Entries saved before v3.12 did not record manual removals: a tracked IP missing from the list was removed on purpose.
+  if (!e.off && items) e.off = old.filter(i => !have(i));
+  e.off = (e.off || []).filter(i => ips.includes(i));                        // removed by hand: not added back
+  // Compared with the real list, so entries lost on the CrowdSec side (new database, expiry) come back.
+  const add = ips.filter(i => !have(i) && !e.off.includes(i)), rm = removable(e, gone, items);
   if (add.length) {
     await ensureList(e.list);
     await docker.cscli(['allowlists', 'add', e.list, ...add, '-d', 'ddns:' + e.domain]);
-    for (const i of add) await lapiDelete('/v1/decisions?' + (i.includes('/') ? 'range=' : 'ip=') + encodeURIComponent(i), ['decisions', 'delete', i.includes('/') ? '--range' : '--ip', i]).catch(() => {});
   }
-  if (rm.length && !partial) await docker.cscli(['allowlists', 'remove', e.list, ...rm]);
-  e.ips = partial ? [...new Set([...old, ...ips])] : ips;
-  if (add.length || (rm.length && !partial)) e.changed = Date.now();
+  for (const i of new Set([...fresh, ...add])) await lapiDelete('/v1/decisions?' + (i.includes('/') ? 'range=' : 'ip=') + encodeURIComponent(i), ['decisions', 'delete', i.includes('/') ? '--range' : '--ip', i]).catch(() => {});
+  if (rm.length) await docker.cscli(['allowlists', 'remove', e.list, ...rm]);
+  e.ips = [...ips, ...old.filter(i => !ips.includes(i) && !famOk(i))];
+  if (fresh.length || gone.length) e.changed = Date.now();
 }
 
 const syncAll = singleFlight(() => {
@@ -100,7 +118,13 @@ function add({ list, value, description, expiration }) {
 
 function remove({ list, value }) {
   if (!NAME.test(list || '') || !isIpOrCidr(value || '')) throw bad('Paramètres invalides');
-  return withLock(LOCK, () => docker.cscli(['allowlists', 'remove', list, String(value).trim()]));
+  value = String(value).trim();
+  return withLock(LOCK, async () => {
+    await docker.cscli(['allowlists', 'remove', list, value]);
+    const tracked = DDNS.filter(e => e.list === list && e.ips?.includes(value));
+    for (const e of tracked) e.off = [...new Set([...(e.off || []), value])];
+    if (tracked.length) await saveD();
+  });
 }
 
 function create({ name, description }) {
@@ -125,17 +149,18 @@ function ddnsDelete(list, domain) {
     const i = DDNS.findIndex(e => e.list === list && e.domain === domain);
     if (i < 0) throw bad('Introuvable', 404);
     const e = DDNS[i];
-    if (e.ips?.length) await docker.cscli(['allowlists', 'remove', e.list, ...e.ips]);
+    const rm = e.ips?.length ? removable(e, e.ips, await itemsOf(e.list)) : [];
+    if (rm.length) await docker.cscli(['allowlists', 'remove', e.list, ...rm]);
     DDNS.splice(i, 1);
     await saveD();
   });
 }
 
 function start() {
-  // Boucle relancée à chaque tour : un intervalle modifié dans Paramètres s'applique au tour suivant.
-  const loop = () => setTimeout(() => syncAll().catch(e => console.error('ddns:', e.message)).finally(loop), C.DDNS_INTERVAL * 1000).unref?.();
-  loop();
-  setTimeout(() => syncAll().catch(e => console.error('ddns:', e.message)), 5000);
+  // Checked every 5 s against the last sync, so an interval changed in Settings applies at once, not after the old wait.
+  setInterval(() => {
+    if (!syncAll.isRunning() && Date.now() - health.last >= C.DDNS_INTERVAL * 1000) syncAll().catch(e => console.error('ddns:', e.message));
+  }, 5000).unref?.();
 }
 
 module.exports = { getAL, add, remove, create, deleteList, ddnsDelete, syncAll, start, health, check: q => lapi('/v1/allowlists/check/' + encodeURIComponent(q)) };

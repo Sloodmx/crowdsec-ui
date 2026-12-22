@@ -27,7 +27,7 @@ async function serverLocation(force) {
   let g = null;
   try { if (ip && !isPrivateIp(ip)) g = await geoIp(ip); } catch {}
   if (!g) { try { g = await geoIp(null); } catch {} }
-  if (!g) { srvLocCache = null; srvLocAt = Date.now(); return null; }
+  if (!g) { srvLocAt = Date.now(); return srvLocCache; }  // lookup failed: keep the last known position
   srvLocCache = { lat: g.lat, lon: g.lon, name: C.MAP_SERVER_NAME || g.city || g.country || 'Serveur', ip: g.ip };
   srvLocAt = Date.now();
   return srvLocCache;
