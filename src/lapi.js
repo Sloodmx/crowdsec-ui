@@ -359,11 +359,11 @@ async function ban({ ip, duration = '24h', reason = 'ban manuel (web-ui)', type 
  */
 const forbidden = e => e?.lapiStatus === 403;
 async function viaCscli(args, e) {
-  const docker = require('./docker');
-  if (!docker.socketExists()) {
+  const runtime = require('./runtime');
+  if (!runtime.socketExists()) {
     throw bad(`Le LAPI refuse la suppression depuis l'IP de l'interface. Ajoute le réseau Docker de l'interface à api.server.trusted_ips dans /etc/crowdsec/config.yaml (ex. 172.16.0.0/12), puis redémarre CrowdSec. Détail : ${redact(e.message).slice(0, 200)}`, 403);
   }
-  return docker.cscli(args);
+  return runtime.cscli(args);
 }
 async function lapiDelete(path, args) {
   try { return await lapi(path, 'DELETE'); }
