@@ -2,7 +2,7 @@
 // Historique journalier agrégé (collecte horaire), protégé contre les exécutions concurrentes.
 const C = require('./config');
 const store = require('./store');
-const { lapiAlerts, alertKind, EXT_SCEN, nullIp, alertCtx } = require('./lapi');
+const { lapi, alertKind, EXT_SCEN, nullIp, alertCtx } = require('./lapi');
 const { singleFlight } = require('./util');
 
 const FILE = 'stats.json';
@@ -29,6 +29,11 @@ if (!(stats.v >= 2)) {
 const health = { last: stats.last || 0, ok: null, err: '', tries: 0 };
 // Tâche de fond : un LAPI lent (gros historique, Raspberry Pi) peut dépasser les 30 s des requêtes de l'interface.
 const BG_MS = 180000;
+/** Alerts for the history. Unlike lapiAlerts, fails if either request fails: a partial answer would move `lid` past alerts never seen. */
+const fetchAlerts = async params => (await Promise.all(['Ip', 'Range'].map(s => lapi(`/v1/alerts?${params}&scope=${s}&limit=5000`, 'GET', undefined, BG_MS)))).flatMap(l => l || []);
+const atMs = x => Date.parse(x.created_at || x.start_at) || 0;
+/** UTC day: CrowdSec may send local times with an offset, depending on its database and TZ. */
+const dayOf = x => { const t = atMs(x); return t ? new Date(t).toISOString().slice(0, 10) : ''; };
 let retryT = null;
 const inc = (o, k, n = 1) => { if (k) o[k] = (o[k] || 0) + n; };
 /*
@@ -48,8 +53,8 @@ async function backfillV3() {
   if (stats.v >= 3) return;
   try {
     const lid = Number(stats.lid) || 0;
-    const a = (await lapiAlerts('since=720h', BG_MS) || []).filter(x => alertKind(x) === 'local' && Number(x.id) <= lid);
-    for (const x of a) { const k = (x.created_at || x.start_at || '').slice(0, 10), d = stats.days[k]; if (d) addExtra(d, x); }
+    const a = (await fetchAlerts('since=720h')).filter(x => alertKind(x) === 'local' && Number(x.id) <= lid);
+    for (const x of a) { const k = dayOf(x), d = stats.days[k]; if (d) addExtra(d, x); }
     stats.v = 3;
     await store.save(FILE, stats);
   } catch (e) { console.error('stats v3:', e.message); }
@@ -60,9 +65,12 @@ const collect = singleFlight(async () => {
     await backfillV3();
     const now = Date.now(), lid = Number(stats.lid) || 0;
     const sinceH = Math.min(Math.max(Math.ceil((now - (stats.last || now - 168 * 36e5)) / 36e5) + 1, 24), 720);
-    const a = (await lapiAlerts(`since=${sinceH}h`, BG_MS) || []).filter(x => alertKind(x) === 'local' && Number(x.id) > lid).sort((x, y) => Number(x.id) - Number(y.id));
+    const all = (await fetchAlerts(`since=${sinceH}h`)).filter(x => alertKind(x) === 'local');
+    // New = created after everything seen so far (the id only settles ties): ids restart at 1 when CrowdSec is reinstalled, and differ between LAPIs.
+    const maxAt = l => l.reduce((m, x) => Math.max(m, atMs(x)), 0), lat = stats.lat ?? maxAt(all.filter(x => Number(x.id) <= lid));
+    const a = all.filter(x => (lat ? atMs(x) > lat || (atMs(x) === lat && Number(x.id) > lid) : Number(x.id) > lid)).sort((x, y) => Number(x.id) - Number(y.id));
     for (const x of a) {
-      const k = (x.created_at || x.start_at || '').slice(0, 10);
+      const k = dayOf(x);
       const id = Number(x.id);
       if (Number.isFinite(id)) stats.lid = Math.max(Number(stats.lid) || 0, id);
       if (!k) continue;
@@ -72,6 +80,8 @@ const collect = singleFlight(async () => {
       inc(d.ips, x.source?.ip || x.source?.value); inc(d.sc, x.scenario); inc(d.cn, x.source?.cn); inc(d.as, x.source?.as_name); inc(d.m, x.machine_id);
       addExtra(d, x);
     }
+    if (a.some(x => Number(x.id) <= lid)) stats.lid = all.reduce((m, x) => Math.max(m, Number(x.id) || 0), 0);
+    stats.lat = Math.max(lat, maxAt(all));
     const lim = new Date(now - C.STATS_DAYS * 864e5).toISOString().slice(0, 10);
     for (const k in stats.days) if (k < lim) delete stats.days[k];
     for (const d of Object.values(stats.days)) {

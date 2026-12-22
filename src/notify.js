@@ -2,7 +2,7 @@
 // Notifications : canaux (ntfy, gotify, webhook, apprise) avec en-têtes custom, règles et journal d'envoi.
 const C = require('./config');
 const store = require('./store');
-const { getData } = require('./lapi');
+const { lapi, alertsLatest } = require('./lapi');
 const { bad, httpUrl, cleanText, intIn, HEADER_NAME, redact, singleFlight, isMetadataUrl } = require('./util');
 
 const FILE = 'notif.json';
@@ -57,43 +57,49 @@ async function notify(r, title, body) {
 }
 
 let down = null;
-const fireT = {};
 const tick = singleFlight(async () => {
-  let A = null;
-  try { const gd = await getData(48); /* même période que la vue par défaut : réutilise le cache chaud */ A = gd.alertsOk ? gd.alerts : null; } catch {}
+  const rules = notif.rules.filter(x => x.enabled);
+  if (!rules.length) return;                                                 // nothing to check: leave the LAPI and the disk alone
+  const before = JSON.stringify(notif.rules);
+  let A = null, up = true;
+  // alertsLatest, not getData: the latter loads every decision and marks the UI as in use, which disables the idle mode.
+  try { A = (await alertsLatest(48)).filter(a => !a.ext); } catch {}
+  // The cache still answers when the LAPI is down: availability needs a real request.
+  if (rules.some(r => r.type === 'lapi-availability')) up = await lapi('/v1/alerts?since=1m&limit=1', 'GET', undefined, 15000).then(() => true, () => false);
   const now = Date.now(), mt = (a, r) => !r.scenario || (a.scenario || '').toLowerCase().includes(r.scenario.toLowerCase());
-  for (const r of notif.rules.filter(x => x.enabled)) {
+  for (const r of rules) {
     try {
       if (r.type === 'lapi-availability') {
-        if (!A) { down = down || now; if (now - down > r.threshold * 1000 && !r.sent) { r.sent = 1; await notify(r, 'LAPI inaccessible', 'Plus de réponse depuis ' + Math.round((now - down) / 1000) + ' s'); } }
+        if (!up) { down = down || now; if (now - down > r.threshold * 1000 && !r.sent) { r.sent = 1; await notify(r, 'LAPI inaccessible', 'Plus de réponse depuis ' + Math.round((now - down) / 1000) + ' s'); } }
         else { if (r.sent && r.recovery) await notify(r, 'LAPI rétabli', 'Le LAPI répond de nouveau'); r.sent = 0; down = null; }
         continue;
       }
       if (!A) continue;
       const W = (r.window || 10) * 6e4, cur = A.filter(a => mt(a, r) && now - Date.parse(a.at) < W);
       if (r.type === 'alert-threshold') {
-        if (cur.length >= r.threshold && now - (fireT[r.id] || 0) > W) { fireT[r.id] = now; await notify(r, "Seuil d'alertes atteint", `${cur.length} alertes en ${r.window} min`); }
+        if (cur.length >= r.threshold && now - (r.fired || 0) > W) { r.fired = now; await notify(r, "Seuil d'alertes atteint", `${cur.length} alertes en ${r.window} min`); }
       } else if (r.type === 'alert-spike') {
         const pv = A.filter(a => mt(a, r) && now - Date.parse(a.at) >= W && now - Date.parse(a.at) < 2 * W);
-        if (cur.length >= r.threshold && cur.length > pv.length * (1 + r.percent / 100) && now - (fireT[r.id] || 0) > W) { fireT[r.id] = now; await notify(r, "Pic d'alertes", `${cur.length} alertes (période précédente : ${pv.length})`); }
+        if (cur.length >= r.threshold && cur.length > pv.length * (1 + r.percent / 100) && now - (r.fired || 0) > W) { r.fired = now; await notify(r, "Pic d'alertes", `${cur.length} alertes (période précédente : ${pv.length})`); }
       } else {
-        if (!A.length) continue;
-        const mx = Math.max(0, ...A.map(a => Number(a.id) || 0));
-        if (!mx) continue;
+        // New = created after everything seen so far (the id only settles ties): ids restart at 1 when CrowdSec is reinstalled, and differ between LAPIs.
+        const top = (l, f) => l.reduce((m, a) => Math.max(m, f(a) || 0), 0), id = a => Number(a.id), at = a => Date.parse(a.at), mx = top(A, id);
+        if (r.lastAt == null) r.lastAt = top(r.lastId == null ? A : A.filter(a => id(a) <= r.lastId), at) || now;
         if (r.lastId == null) { r.lastId = mx; continue; }
-        let n = A.filter(a => Number(a.id) > Number(r.lastId) && mt(a, r));
-        r.lastId = Math.max(Number(r.lastId) || 0, mx);
-        if (r.type === 'ip-ban') n = n.filter(a => a.dec > 0);
+        let n = A.filter(a => at(a) > r.lastAt || (at(a) === r.lastAt && id(a) > r.lastId));
+        r.lastId = n.some(a => id(a) <= r.lastId) ? mx : Math.max(r.lastId, mx); r.lastAt = Math.max(r.lastAt, top(A, at));
+        n = n.filter(a => mt(a, r));
+        if (r.type === 'ip-ban') n = n.filter(a => a.dec > 0 && !a.sim);
         if (r.type === 'new-cve') {
           r.seen = r.seen || [];
-          n = n.filter(a => { const m = (a.scenario || '').match(/CVE-\d{4}-\d+/i); if (!m || r.seen.includes(m[0])) return false; r.seen.push(m[0]); return true; });
+          n = n.filter(a => { const m = (a.scenario || '').match(/CVE-\d{4}-\d+/i); const c = m?.[0].toUpperCase(); if (!c || r.seen.some(s => s.toUpperCase() === c)) return false; r.seen.push(c); return true; });
           if (r.seen.length > 500) r.seen = r.seen.slice(-500);
         }
         if (n.length) await notify(r, TT[r.type], n.slice(0, 10).map(a => `${a.ip} (${a.cn || '?'}) - ${a.scenario}`).join('\n') + (n.length > 10 ? `\n… +${n.length - 10}` : ''));
       }
     } catch (e) { console.error('notif:', e.message); }
   }
-  save();
+  if (JSON.stringify(notif.rules) !== before) save();
 });
 
 /** Vue publique : secrets et valeurs d'en-têtes masqués, URL nettoyées. */
@@ -103,7 +109,7 @@ function publicView() {
       id: c.id, name: c.name, type: c.type, url: redact(c.url), topic: c.topic,
       k: c.k ? MASK : '', headers: Object.fromEntries(Object.keys(c.headers || {}).map(k => [k, MASK])),
     })),
-    rules: notif.rules.map(({ seen, sent, lastId, ...r }) => r),
+    rules: notif.rules.map(({ seen, sent, lastId, lastAt, fired, ...r }) => r),
     log: notif.log,
   };
 }
@@ -137,7 +143,7 @@ async function op(b) {
       recovery: true, scenario: cleanText(b.scenario, 80),
     });
   } else if (b.op === 'delRule') notif.rules = notif.rules.filter(r => r.id !== b.id);
-  else if (b.op === 'toggle') { const r = notif.rules.find(r => r.id === b.id); if (!r) throw bad('Règle introuvable', 404); r.enabled = !r.enabled; }
+  else if (b.op === 'toggle') { const r = notif.rules.find(r => r.id === b.id); if (!r) throw bad('Règle introuvable', 404); r.enabled = !r.enabled; if (r.enabled) { delete r.lastId; delete r.lastAt; delete r.sent; } }  // resume from now, without replaying what happened while off
   else if (b.op === 'test') {
     const c = notif.channels.find(c => c.id === b.id);
     if (!c) throw bad('Canal introuvable', 404);

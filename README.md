@@ -566,6 +566,7 @@ The container runs with `cap_drop: ALL`, so it can only write to a `./data` fold
 
 | Version | Highlights |
 |---|---|
+| 3.12.0 | Bug-fix release: LAPI cache, notifications, DDNS allowlists, blocklist renewal, weekly report, statistics and per-period metrics, filters and sorting. Interface: compact sidebar status, tables that fit the screen, stacked tables on phones, accessibility and contrast, complete English translation |
 | 3.11.0 | Security hardening: Docker actions limited to `ALLOWED_CONTAINERS`, outbound requests no longer follow redirects, per-account login lockout that also counts in-flight attempts, IPv4-mapped metadata URLs blocked, wider secret masking, `COOKIE_SECURE` option |
 | 3.10.3 | The refresh button waits for fresh LAPI data instead of returning the server cache |
 | 3.10 | Optional hourly purge of expired decisions in an external PostgreSQL database (`DB_CONTAINER`, toggle in Settings → CrowdSec connection) |

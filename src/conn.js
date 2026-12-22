@@ -9,12 +9,25 @@ const store = require('./store');
 const lapi = require('./lapi');
 const docker = require('./docker');
 const dbflush = require('./dbflush');
+const metrics = require('./metrics');
+const engine = require('./engine');
 const { bad, httpUrl, isMetadataUrl, redact } = require('./util');
 
 const MASK = '********';
 const maskUrl = u => { try { const x = new URL(u); if (x.username || x.password) { x.username = x.username ? '***' : ''; x.password = x.password ? '***' : ''; } return x.toString(); } catch { return u; } };
-function parseMetrics(s) {
-  return String(s || '').split(';').map(x => x.trim()).filter(Boolean).map(x => { const i = x.indexOf('='); return i > 0 ? { name: x.slice(0, i).trim(), url: x.slice(i + 1).trim() } : { name: '', url: x }; });
+const parseMetrics = metrics.parseSources;
+/** URL whose path was edited while its credentials were still masked: put the saved credentials back (same origin only). */
+function unmask(url, cur) {
+  let x; try { x = new URL(url); } catch { return url; }
+  if (x.username !== '***' && x.password !== '***') return url;
+  for (const m of cur) {
+    let o; try { o = new URL(m.url); } catch { continue; }
+    if (o.origin !== x.origin || !(o.username || o.password)) continue;
+    if (x.username === '***') x.username = o.username;
+    if (x.password === '***') x.password = o.password;
+    return x.toString();
+  }
+  throw bad(`URL de métriques invalide : ${redact(url).slice(0, 80)}`);
 }
 function view() {
   const src = k => C.conn.source(k);
@@ -69,7 +82,7 @@ function normalize(b) {
       const out = b.metrics.map((m, i) => {
         const name = String(m?.name || '').trim() || 'agent' + (i + 1), url0 = String(m?.url || '').trim();
         // URL masquée renvoyée telle quelle : on garde l'URL d'origine (identifiants compris).
-        const old = cur.find(x => maskUrl(x.url) === url0), url = old ? old.url : url0;
+        const old = cur.find(x => maskUrl(x.url) === url0), url = old ? old.url : unmask(url0, cur);
         if (!/^[\w .()-]{1,40}$/.test(name)) throw bad(`Nom de source invalide : ${name}`);
         if (!httpUrl(url) || isMetadataUrl(url)) throw bad(`URL de métriques invalide : ${redact(url0).slice(0, 80)}`);
         return `${name}=${url}`;
@@ -115,7 +128,8 @@ async function save(b) {
   const saved = C.conn.set(p);
   await store.save('connection.json', saved);
   if (lapiChanged || p.LAPI_BOUNCER_KEY !== undefined) { lapi.resetConnection(); lapi.clearCache(); }
-  if (p.CROWDSEC_CONTAINER !== undefined) docker.health.at = 0;        // revérifie le nouveau conteneur
+  if (p.CROWDSEC_CONTAINER !== undefined) { docker.health.at = 0; engine.clearCaches(); }        // revérifie le nouveau conteneur
+  if (p.METRICS_URLS !== undefined) metrics.changed();
   if (p.DB_CONTAINER !== undefined) dbflush.changed();
   return view();
 }

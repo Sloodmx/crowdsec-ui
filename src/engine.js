@@ -44,6 +44,15 @@ async function run(args, opts) {
   if (r.exitCode !== 0) throw cliError(r);
   return r;
 }
+/* cscli exits 0 for some operations it did not carry out, and only logs why. The first matching log line becomes the error. */
+const REFUSED = /level=error\s+msg="|is auto-created and cannot be deleted|belongs to collections:|is a local item, please delete manually|is tainted, use '--force'/;
+function needDone(r) {
+  const l = clean((r.stderr || '') + '\n' + (r.stdout || '')).split('\n').find(x => REFUSED.test(x));
+  if (!l) return r;
+  const e = cliError({ stderr: logMsg(l), exitCode: r.exitCode });
+  if (e.status === 502) e.status = 409;
+  throw e;
+}
 /** Essaie plusieurs variantes d'arguments (flags absents des anciennes versions de cscli). */
 async function runFirst(variants, opts) {
   let last;
@@ -92,7 +101,8 @@ function asList(j) {
 const osOf = o => str(pick(o, 'os')) || ([pick(o, 'osname', 'os_name', 'osName'), pick(o, 'osversion', 'os_version', 'osVersion')].filter(Boolean).join(' ') || null);
 
 function normMachine(m) {
-  const validated = bool(pick(m, 'isValidated', 'is_validated', 'validated', 'IsValidated'));
+  // cscli omits isValidated when it is false (Go omitempty): a missing field means "pending".
+  const validated = bool(pick(m, 'isValidated', 'is_validated', 'validated', 'IsValidated')) === true;
   const lastHeartbeat = date(pick(m, 'last_heartbeat', 'lastHeartbeat', 'LastHeartbeat'));
   const lastPush = date(pick(m, 'last_push', 'lastPush', 'LastPush'));
   const name = str(pick(m, 'machineId', 'machine_id', 'machineID', 'MachineId', 'name', 'id'));
@@ -104,9 +114,9 @@ function normMachine(m) {
     os: osOf(m),
     lastHeartbeat,
     lastPush,
-    validated: validated !== false,
+    validated,
     authType: str(pick(m, 'auth_type', 'authType', 'AuthType')) || 'password',
-    status: liveness(lastHeartbeat, validated !== false, lastPush),
+    status: liveness(lastHeartbeat, validated, lastPush),
   };
 }
 function normBouncer(b) {
@@ -194,7 +204,7 @@ function machineOp(b) {
       return { ok: 1, name, password };
     });
   }
-  return locked(async () => ({ ok: 1, output: output(await run(['machines', op, name])) }));
+  return locked(async () => ({ ok: 1, output: output(needDone(await run(['machines', op, name]))) }));
 }
 
 /* ---------- Bouncers ---------- */
@@ -213,7 +223,7 @@ function extractKey(r) {
 function bouncerOp(b) {
   const op = needOp(b.op, ['add', 'delete']), name = needName(b.name);
   return locked(async () => {
-    if (op === 'delete') return { ok: 1, output: output(await run(['bouncers', 'delete', name])) };
+    if (op === 'delete') return { ok: 1, output: output(needDone(await run(['bouncers', 'delete', name]))) };
     const r = await runFirst([['bouncers', 'add', name, '-o', 'raw'], ['bouncers', 'add', name]]);
     const key = extractKey(r);
     if (!key) throw bad('Clé API introuvable dans la sortie de cscli', 502);
@@ -325,13 +335,17 @@ function hubOp(b) {
   return locked(async () => {
     try {
       const r = await run(args, { timeout: 300000 });
+      if (op === 'remove' || (op === 'upgrade' && b.name)) needDone(r);
       return { ok: 1, output: output(r), needsReload: op !== 'update' };
     } finally { hubCache = null; hubGen++; }
   });
 }
 
 /* ---------- Rechargement ---------- */
-const reload = () => locked(() => docker.reload());
+/* The container entrypoint may upgrade or install hub items on start, so the hub and enrolment caches go too. */
+const reload = () => locked(() => docker.reload()).finally(clearCaches);
+/** Forget everything read from the CrowdSec container (restart, or another container chosen in Settings). */
+function clearCaches() { memo.clear(); hubCache = null; hubGen++; enrolledCache = null; }
 
 /* ---------- Simulation ---------- */
 function parseSimText(txt) {
@@ -370,7 +384,7 @@ async function simulationNow() {
 function simulationOp(b) {
   const op = needOp(b.op, ['enable', 'disable']);
   const args = b.global === true ? ['simulation', op, '--global'] : ['simulation', op, (() => { if (!okItem(b.scenario)) throw bad('Scénario invalide'); return b.scenario; })()];
-  return locked(async () => ({ ok: 1, output: output(await run(args)), needsReload: true }));
+  return locked(async () => ({ ok: 1, output: output(needDone(await run(args))), needsReload: true }));
 }
 
 /* ---------- Console ---------- */
@@ -383,8 +397,10 @@ async function enrolled() {
     const t = clean(r.stdout + '\n' + r.stderr);
     if (/not enrolled|isn't enrolled|is not enrolled/i.test(t)) v = false;
     else if (/\benrolled\b/i.test(t)) v = true;
+    // CrowdSec 1.6/1.7 prints nothing about the console when not enrolled; "Sharing signals" marks a version that would.
+    else if (r.exitCode === 0 && /^Sharing signals is/mi.test(t)) v = false;
   } catch (e) { if (e.status === 503) throw e; }
-  enrolledCache = { at: Date.now(), v };
+  enrolledCache = v === null ? null : { at: Date.now(), v };
   return v;
 }
 const YES = /✅|✔|\btrue\b|\benabled\b|\bon\b|\byes\b/i, NO = /❌|✗|✘|🚫|\bfalse\b|\bdisabled\b|\boff\b|\bno\b/i;
@@ -469,7 +485,7 @@ const simulation = () => cached('simulation', simulationNow);
 const consoleStatus = () => cached('console', consoleStatusNow);
 
 module.exports = {
-  machines, machineOp, bouncers, bouncerOp, bouncerUsage, hub, hubItem, hubOp, reload, simulation, simulationOp, consoleStatus, consoleOp,
+  clearCaches, machines, machineOp, bouncers, bouncerOp, bouncerUsage, hub, hubItem, hubOp, reload, simulation, simulationOp, consoleStatus, consoleOp,
   // exportés pour les tests
   _: { normUsage, normMachine, normBouncer, parseVersion, hubState, parseSimText, parseConsoleText, extractKey, cliError },
 };

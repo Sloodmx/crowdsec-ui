@@ -63,7 +63,7 @@ async function lookup(ip, { refresh = false } = {}) {
   let r;
   try { r = await fetch(C.CTI_URL + encodeURIComponent(ip), { headers: { 'x-api-key': k, 'User-Agent': 'crowdsec-ui', Accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(10000) }); }
   catch (e) { throw bad('CTI injoignable : ' + redact(e.cause?.code || e.message).slice(0, 120), 502); }
-  st.usage.n = used() + 1;
+  if (![401, 403, 429].includes(r.status)) st.usage.n = used() + 1;  // refused requests cost no token
   let d = null;
   if (r.status === 404) d = { known: false };
   else if (r.status === 401 || r.status === 403) { save(); throw bad('Clé CTI refusée (HTTP ' + r.status + ')', 502); }

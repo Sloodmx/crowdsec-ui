@@ -6,9 +6,9 @@ const bad = (m, s = 400) => { const e = new Error(m); e.status = s; return e; };
 
 /* ---------- Validations ---------- */
 function isIpOrCidr(v) {
-  const [a, m] = String(v ?? '').trim().split('/');
+  const [a, m, extra] = String(v ?? '').trim().split('/');
   const t = net.isIP(a);
-  if (!t) return false;
+  if (!t || extra !== undefined) return false;
   if (m === undefined) return true;
   return /^\d{1,3}$/.test(m) && +m <= (t === 4 ? 32 : 128);
 }
@@ -124,10 +124,11 @@ async function readLimited(r, max) {
 
 /* ---------- Corps de requête JSON ---------- */
 const readBody = (req, max = 1048576) => new Promise((ok, ko) => {
-  let b = '', n = 0, big = false;
-  req.on('data', d => { if (big) return; n += d.length; if (n > max) { big = true; b = ''; return; } b += d; });
+  let chunks = [], n = 0, big = false;
+  req.on('data', d => { if (big) return; n += d.length; if (n > max) { big = true; chunks = []; return; } chunks.push(d); });
   req.on('end', () => {
     if (big) return ko(bad('Requête trop volumineuse', 413));
+    const b = Buffer.concat(chunks).toString('utf8');       // decoded once: a character may be split across two chunks
     if (!b.trim()) return ok({});
     try { const j = JSON.parse(b); ok(j && typeof j === 'object' && !Array.isArray(j) ? j : {}); } catch { ko(bad('JSON invalide')); }
   });

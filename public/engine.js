@@ -27,7 +27,7 @@ Object.assign(I18N.EN, {
   'Efficacité des bouncers': 'Bouncer effectiveness', 'Requêtes bloquées': 'Blocked requests', 'Paquets bloqués': 'Blocked packets', 'Volume bloqué': 'Blocked volume', 'IPs bannies appliquées': 'Enforced banned IPs',
   'Bloqué': 'Blocked', 'Traité': 'Processed', 'Décisions actives': 'Active decisions', 'Par origine': 'By origin', 'Bouncer': 'Bouncer', 'Liste': 'List',
   'Communauté (CAPI)': 'Community (CAPI)', 'Détection locale': 'Local detection', 'Manuel (cscli)': 'Manual (cscli)', 'Autre': 'Other',
-  'requests': 'requests', 'packets': 'packets', 'bytes': 'bytes', 'ips': 'IPs', 'o': 'B', 'Ko': 'KB', 'Mo': 'MB', 'Go': 'GB', 'To': 'TB',
+  'requêtes': 'requests', 'paquets': 'packets', 'octets': 'bytes', 'o': 'B', 'Ko': 'KB', 'Mo': 'MB', 'Go': 'GB', 'To': 'TB',
   'Métriques d\'usage indisponibles : CrowdSec 1.6 ou plus récent est requis sur le LAPI.': 'Usage metrics unavailable: CrowdSec 1.6 or newer is required on the LAPI.',
   'Aucune métrique d\'usage reçue pour l\'instant. Les bouncers à jour envoient leurs métriques au LAPI à intervalle régulier (CrowdSec 1.6+).': 'No usage metrics received yet. Up-to-date bouncers send their metrics to the LAPI at regular intervals (CrowdSec 1.6+).',
   'Ce que les bouncers ont réellement bloqué, d\'après les métriques qu\'ils envoient au LAPI (cumul depuis leur dernier démarrage).': 'What the bouncers actually blocked, from the metrics they send to the LAPI (cumulative since their last start).',
@@ -92,7 +92,7 @@ Object.assign(I18N.EN, {
   'Les scénarios appliqueront de nouveau des décisions réelles (sauf ceux listés en simulation).': 'Scenarios will enforce real decisions again (except those listed in simulation).',
   'Quand la simulation globale est active, tous les scénarios sont simulés sauf les exclusions. Sinon, seuls les scénarios listés sont simulés.': 'When global simulation is on, every scenario is simulated except the exclusions. Otherwise, only the listed scenarios are simulated.',
   'Scénarios en simulation': 'Scenarios in simulation', 'Exclusions (jamais simulés)': 'Exclusions (never simulated)', 'Aucun': 'None',
-  'Retirer de la simulation ?': 'Remove from simulation?', 'Retirer des exclusions ?': 'Remove from exclusions?', 'Ajouter un scénario': 'Add a scenario', 'Ajouter à la simulation': 'Add to simulation', 'Exclure de la simulation': 'Exclude from simulation',
+  'Retirer de la simulation ?': 'Remove from simulation?', 'Retirer des exclusions ?': 'Remove from exclusions?', 'Ajouter un scénario': 'Add a scenario', 'Ajouter à la simulation': 'Add to simulation', 'Exclure de la simulation': 'Exclude from simulation', 'Ajouter à la simulation ?': 'Add to simulation?', 'Exclure de la simulation ?': 'Exclude from simulation?',
   'nom du scénario (ex : crowdsecurity/ssh-bf)': 'scenario name (e.g. crowdsecurity/ssh-bf)', 'Nom de scénario invalide': 'Invalid scenario name',
   'Console CrowdSec': 'CrowdSec Console', 'Inscription': 'Enrolment', 'Inscrit à la Console': 'Enrolled in the Console', 'Non inscrit': 'Not enrolled', 'État inconnu': 'Unknown status',
   'Pour inscrire ce moteur : cscli console enroll <clé> (clé fournie sur app.crowdsec.net).': 'To enrol this engine: cscli console enroll <key> (key from app.crowdsec.net).',
@@ -161,17 +161,23 @@ function shared(key, url, maxAge = 5000) {
   const s = (SH[key] ??= {});
   if (s.p) return s.p;
   if (s.at && Date.now() - s.at < maxAge) return Promise.resolve(s.v);
-  s.p = api('GET', url).then(v => { s.v = v; s.at = Date.now(); return v; }).finally(() => { s.p = null; });
-  return s.p;
+  const p = s.p = api('GET', url).then(v => { if (s.p === p) { s.v = v; s.at = Date.now(); } return v; }).finally(() => { if (s.p === p) s.p = null; });
+  return p;
 }
-const invalidate = (...ks) => ks.forEach(k => { if (SH[k]) SH[k].at = 0; });
+/* Also drops a read already in flight: started before the write, it would bring the old state back. */
+const invalidate = (...ks) => ks.forEach(k => { if (SH[k]) { SH[k].at = 0; SH[k].p = null; } });
 let hubForce = false;            // prochain chargement du hub : contourne le cache serveur (?refresh=1)
 const hubUrl = () => { const u = '/api/hub' + (hubForce ? '?refresh=1' : ''); hubForce = false; return u; };
 /** Recharge les vues du module déjà visitées (après une écriture). */
 const VIEWS = ['eng', 'hub', 'scn', 'sim'];
 function refreshViews(keys) {
   invalidate(...keys);
-  if (VIEWS.includes(C.tab)) C.ensure(C.tab, true);
+  const cur = C.tab;
+  if (VIEWS.includes(cur)) {
+    // C.ensure() ignores a refresh while the view is still loading: run it again once that load is done.
+    const p = LD[cur]?.p;
+    if (p) p.then(() => { LD[cur].at = 0; if (C.tab === cur) C.ensure(cur, true); }); else C.ensure(cur, true);
+  }
   for (const v of VIEWS) if (v !== C.tab && LD[v]) LD[v].at = 0;
 }
 
@@ -298,6 +304,9 @@ function renderEng(L) {
 const ORIG = { CAPI: 'Communauté (CAPI)', capi: 'Communauté (CAPI)', crowdsec: 'Détection locale', cscli: 'Manuel (cscli)', '': 'Autre' };
 const origName = o => (ORIG[o] != null ? t(ORIG[o]) : /^lists:/.test(o) ? t('Liste') + ' ' + o.slice(6) : o);
 const bytes = n => { const u = ['o', 'Ko', 'Mo', 'Go', 'To']; let i = 0; while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; } return (i ? n.toFixed(n >= 100 ? 0 : 1) : fmt(n)) + ' ' + t(u[i]); };
+/** Unit of a usage metric key ("dropped:request"). */
+const UNITS = { request: 'requêtes', packet: 'paquets', byte: 'octets', ip: 'IPs' };
+const unit = k => { const u = k.split(':')[1]; return UNITS[u] ? t(UNITS[u]) : esc(u); };
 const mval = (m, k) => Object.entries(m || {}).filter(([x]) => x === k).reduce((s, [, v]) => s + v, 0);
 function usageCard(u, B) {
   const head = `<div class="card-head"><h3>${IC.bouncer} ${t('Efficacité des bouncers')}</h3></div>`;
@@ -311,10 +320,10 @@ function usageCard(u, B) {
   const byName = new Map(B.map(x => [x.name, x]));
   const rows = L.map(b => {
     const x = byName.get(b.name) || {}, drop = Object.entries(b.totals).filter(([k]) => k.startsWith('dropped:'));
-    const orig = b.origins.filter(o => Object.keys(o.metrics).some(k => k.startsWith('dropped:'))).slice(0, 5).map(o => `<span class="chip-s" title="${esc(o.origin)}">${esc(origName(o.origin))} · ${Object.entries(o.metrics).filter(([k]) => k.startsWith('dropped:')).map(([k, v]) => k.endsWith(':byte') ? bytes(v) : fmt(v) + ' ' + t(k.split(':')[1] + 's')).join(' / ')}</span>`).join('');
+    const orig = b.origins.filter(o => Object.keys(o.metrics).some(k => k.startsWith('dropped:'))).slice(0, 5).map(o => `<span class="chip-s" title="${esc(o.origin)}">${esc(origName(o.origin))} · ${Object.entries(o.metrics).filter(([k]) => k.startsWith('dropped:')).map(([k, v]) => k.endsWith(':byte') ? bytes(v) : fmt(v) + ' ' + unit(k)).join(' / ')}</span>`).join('');
     const Lb = h => esc(t(h));
     return `<tr><td class="eg-item"><b>${esc(b.name)}</b><div class="tx-muted">${esc(x.type || '')}</div></td><td class="eg-st">${x.status ? stPill(x.status) : '-'}</td><td data-l="${Lb('Dernier pull')}">${when(x.lastPull)}</td>
-      <td class="n" data-l="${Lb('Bloqué')}">${drop.length ? drop.map(([k, v]) => `<div>${k.endsWith(':byte') ? bytes(v) : fmt(v)} <small class="tx-muted">${t(k.split(':')[1] + 's')}</small></div>`).join('') : '-'}</td>
+      <td class="n" data-l="${Lb('Bloqué')}">${drop.length ? drop.map(([k, v]) => `<div>${k.endsWith(':byte') ? bytes(v) : fmt(v)} <small class="tx-muted">${unit(k)}</small></div>`).join('') : '-'}</td>
       <td class="n" data-l="${Lb('Traité')}">${fmt(mval(b.totals, 'processed:request') || mval(b.totals, 'processed:packet') || 0) || '-'}</td><td class="n" data-l="${Lb('Décisions actives')}">${fmt(mval(b.totals, 'active_decisions:ip')) || '-'}</td><td class="eg-orig">${orig || '<span class="tx-muted">-</span>'}</td></tr>`;
   }).join('');
   return `<div class="c">${head}<p class="eg-lead">${t('Ce que les bouncers ont réellement bloqué, d\'après les métriques qu\'ils envoient au LAPI (cumul depuis leur dernier démarrage).')}</p>
@@ -383,8 +392,23 @@ async function machineAdd() {
     <dl class="md-target"><div><dt>${t('Machine')}</dt><dd>${esc(name)}</dd></div></dl>
     <div class="eg-keywarn" role="alert">${IC.warn}<span>${t('Ce mot de passe ne sera plus jamais affiché. Colle ce contenu dans local_api_credentials.yaml sur la machine (en remplaçant l\'adresse du LAPI), puis redémarre CrowdSec sur cette machine.')}</span></div>
     <pre class="eg-pre eg-cred" id="egKeyBox"><code tabindex="0">${esc(yaml)}</code></pre>
-    <div class="md-actions"><button class="on" data-copy="${esc(yaml)}" aria-label="${t('Copier')}">${C.ICO.copy} ${t('Copier')}</button><button data-md="yes">${t('J\'ai copié les identifiants')}</button></div>`, { size: 'sm', onClose: () => $('#egKeyBox')?.remove() });
+    <div class="md-actions"><button class="on" data-eg="copysecret" aria-label="${t('Copier')}">${C.ICO.copy} ${t('Copier')}</button><button data-md="yes">${t('J\'ai copié les identifiants')}</button></div>`, { size: 'sm', onClose: () => $('#egKeyBox')?.remove() });
   announce(`${t('Machine ajoutée')} : ${name}`);
+}
+/** Copies the secret shown in the dialog. C.copyText() repeats the copied text in its toast, which must not happen here. */
+async function copySecret() {
+  const code = $('#egKeyBox code'); if (!code) return;
+  try {
+    if (navigator.clipboard && window.isSecureContext) await navigator.clipboard.writeText(code.textContent);
+    else {
+      // Plain HTTP: no clipboard API. Select the text of the box itself.
+      const sel = getSelection(), rg = document.createRange();
+      rg.selectNodeContents(code); sel.removeAllRanges(); sel.addRange(rg);
+      const ok = document.execCommand('copy'); sel.removeAllRanges();
+      if (!ok) throw new Error();
+    }
+    C.toast(t('Copié')); announce(t('Copié'));
+  } catch { C.toast(t('Copie impossible'), 'err'); }
 }
 async function bouncerAdd() {
   const name = await C.promptDlg({ title: t('Ajouter un bouncer'), label: t('Nom du bouncer'), value: '', maxLength: 128 });
@@ -398,7 +422,7 @@ async function bouncerAdd() {
   C.openModal(`<h3 id="mdTitle">${IC.key} ${t('Clé API du bouncer')}</h3>
     <dl class="md-target"><div><dt>${t('Bouncer')}</dt><dd>${esc(name)}</dd></div></dl>
     <div class="eg-keywarn" role="alert">${IC.warn}<span>${t('Cette clé ne sera plus jamais affichée. Copie-la maintenant et colle-la dans la configuration du bouncer (paramètre api_key).')}</span></div>
-    <div class="eg-key" id="egKeyBox"><code tabindex="0">${esc(r.key)}</code><button class="on" data-copy="${esc(r.key)}" aria-label="${t('Copier la clé')}">${C.ICO.copy} ${t('Copier la clé')}</button></div>
+    <div class="eg-key" id="egKeyBox"><code tabindex="0">${esc(r.key)}</code><button class="on" data-eg="copysecret" aria-label="${t('Copier la clé')}">${C.ICO.copy} ${t('Copier la clé')}</button></div>
     <div class="md-actions"><button data-md="yes">${t('J\'ai copié la clé')}</button></div>`, { size: 'sm', onClose: () => $('#egKeyBox')?.remove() });
   announce(`${t('Bouncer ajouté')} : ${name}`);
 }
@@ -613,10 +637,8 @@ function renderScn(L) {
   const el = root('scn');
   if (L.data.h.e) { L.at = 0; el.innerHTML = errCard(L.data.h.e, t('Impossible de joindre cscli'), 'scn'); return; }
   if (L.data.s.e) L.at = 0;
-  const rows = scnRows();
-  const withA = rows.filter(r => r.st?.n).length, simN = rows.filter(r => r.sim).length;
   el.innerHTML = `<div class="c">
-    <div class="card-head"><h3>${IC.target} ${t('Scénarios installés')}</h3><span class="tx-muted eg-sub">${fmt(rows.filter(r => !r.remote).length)} · ${fmt(withA)} ${t('avec alertes sur la période')} · ${fmt(simN)} ${t('en simulation')}</span></div>
+    <div class="card-head"><h3>${IC.target} ${t('Scénarios')}</h3><span class="tx-muted eg-sub" id="egScnSub"></span></div>
     ${L.data.s.e ? `<div class="alert-warn" style="margin-bottom:12px">${t('Simulation')} : ${esc(L.data.s.e.message)}</div>` : ''}
     <div class="toolbar eg-hub-tools"><div class="field grow eg-search"><label for="egScnQ" class="eg-sr">${t('Rechercher')}</label>${IC.search}<input id="egScnQ" type="search" value="${esc(SC.q)}" placeholder="${t('Rechercher…')}" autocomplete="off" spellcheck="false"></div>
       <label class="check"><input type="checkbox" id="egScnOnly" ${SC.only ? 'checked' : ''}> ${t('Uniquement avec alertes')}</label></div>
@@ -627,7 +649,9 @@ function renderScn(L) {
 function renderScnTable() {
   const box = $('#egScnTable'); if (!box || !LD.scn.data) return;
   const q = SC.q.trim().toLowerCase(), S = LD.scn.data.s.v;
-  const rows = scnRows().filter(r => (!SC.only || r.st?.n) && (!q || [r.name, r.description].join(' ').toLowerCase().includes(q)))
+  const all = scnRows();
+  $('#egScnSub').textContent = `${fmt(all.filter(r => !r.remote).length)} ${t('installés')} · ${fmt(all.filter(r => r.st?.n).length)} ${t('avec alertes sur la période')} · ${fmt(all.filter(r => r.sim).length)} ${t('en simulation')}`;
+  const rows = all.filter(r => (!SC.only || r.st?.n) && (!q || [r.name, r.description].join(' ').toLowerCase().includes(q)))
     .sort((a, b) => (b.st?.n || 0) - (a.st?.n || 0) || a.name.localeCompare(b.name));
   box.innerHTML = `<div class="tw eg-tw"><table class="eg-stack eg-scnt"><thead><tr><th>${t('Scénario')}</th><th class="n">${t('Alertes')}</th><th class="eg-hide-sm">${t('Activité')}</th><th>${t('Dernière alerte')}</th><th>${t('Simulation')}</th><th class="eg-hide-sm">${t('Statut')}</th></tr></thead><tbody>${rows.map(r => `<tr class="eg-row" tabindex="0" data-eg="scnsheet" data-n="${esc(r.name)}" aria-label="${t('Fiche du scénario')} ${esc(r.name)}">
       <td class="eg-item"><div class="eg-item-name"><b>${esc(r.name)}</b></div>${r.description ? `<div class="eg-item-desc">${esc(r.description)}</div>` : r.remote ? `<div class="eg-item-desc">${t('Alertes reçues d\'un agent : scénario non installé sur ce moteur.')}</div>` : ''}</td>
@@ -757,7 +781,7 @@ async function simAdd(name, btn) {
   if (!HUBNAME_RE.test(name) || name.length > 128) { C.toast(t('Nom de scénario invalide'), 'err'); return; }
   const glob = !!SH.sim?.v?.global;
   const op = glob ? 'disable' : 'enable';
-  if (!await C.confirmDlg({ title: t(glob ? 'Exclure de la simulation' : 'Ajouter à la simulation') + ' ?', body: glob ? '' : esc(t('En simulation, les alertes sont créées mais aucune décision n\'est appliquée par les bouncers.')), target: [[t('Scénario'), name]], ok: t(glob ? 'Exclure de la simulation' : 'Ajouter à la simulation') })) return;
+  if (!await C.confirmDlg({ title: t(glob ? 'Exclure de la simulation ?' : 'Ajouter à la simulation ?'), body: glob ? '' : esc(t('En simulation, les alertes sont créées mais aucune décision n\'est appliquée par les bouncers.')), target: [[t('Scénario'), name]], ok: t(glob ? 'Exclure de la simulation' : 'Ajouter à la simulation') })) return;
   if (await write('/api/simulation', { op, scenario: name }, { btn, ok: `${t('Action effectuée')} : ${name}` })) refreshViews(['sim']);
 }
 async function consoleToggle(opt, on, input) {
@@ -784,6 +808,7 @@ function act(el, e) {
     case 'bdel': return bouncerDel(n, el.dataset.ip, el);
     case 'addb': return bouncerAdd();
     case 'addm': return machineAdd();
+    case 'copysecret': return copySecret();
     case 'hubtab': HS.type = el.dataset.v; C.ls.set('hub:type', HS.type); C.pg('hub').page = 0; renderHub(LD.hub); $(`#egTab-${CSS.escape(HS.type)}`)?.focus(); return;
     case 'hubf': HS.f = el.dataset.v; C.ls.set('hub:f', HS.f); C.pg('hub').page = 0; $$('[data-eg="hubf"]').forEach(b => b.setAttribute('aria-pressed', String(b === el))); renderHubTable(); return;
     case 'hubop': e.stopPropagation(); return hubOp(el.dataset.op, el.dataset.ty, n, el);

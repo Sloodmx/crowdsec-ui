@@ -116,6 +116,7 @@ async function estimate() {
     await pool(feeds, C.FEED_CONCURRENCY, async f => {
       try { sets.set(f.id, f.api ? (aip.vals.length ? aip.vals : await aipFetch()) : await feedValues(f)); } catch {}
     });
+    if (!sets.size) { est.at = Date.now() - EST_TTL + 6e5; return; }         // no feed reachable: keep the previous figures, retry in 10 min
     let banned = null;
     try { banned = await lapiBanned(true); } catch {}
     const lv = {};
@@ -140,6 +141,8 @@ const allFeeds = () => [
 // Flux personnalisés et API AbuseIPDB : ajoutés volontairement, donc actifs quel que soit le niveau.
 const feedOn = f => f.id in bl.over ? bl.over[f.id] : f.key === 'custom' || f.api ? true : LEVEL_IDS[bl.preset] ? LEVEL_IDS[bl.preset].has(f.id) : defOn(f.key, bl.preset);
 
+/** Private networks that a wide range (e.g. 192.0.0.0/8) would swallow although its own address is public. */
+const LAN = ['172.16.0.0', '192.168.0.0', '169.254.0.0', '100.64.0.0'];
 function valid(v) {
   const [a, m] = v.split('/'), t = net.isIP(a);
   if (!t) return false;
@@ -148,6 +151,7 @@ function valid(v) {
   if (t === 4) {
     const o = a.split('.').map(Number);
     if (o[0] === 0 || o[0] === 10 || o[0] === 127 || o[0] >= 224 || (o[0] === 172 && o[1] >= 16 && o[1] <= 31) || (o[0] === 192 && o[1] === 168) || (o[0] === 169 && o[1] === 254) || (o[0] === 100 && o[1] >= 64 && o[1] <= 127)) return false;
+    if (m !== undefined && +m < 16) { const r = new net.BlockList(); r.addSubnet(a, +m); if (LAN.some(x => r.check(x))) return false; }
   } else if (/^(::1?$|::ffff:|fe[89ab]|fc|fd|ff|2001:db8)/i.test(a)) return false;  // loopback, mappé, link-local, ULA, multicast, documentation
   return true;
 }
@@ -162,6 +166,7 @@ function parseFeed(text, f) {
     let v = (p[o.f || 0] || '').trim();
     if (o.q) { v = v.replace(/"/g, '').trim(); const m = /^(\d{1,3}(?:\.\d{1,3}){3}):\d+$/.exec(v); if (m) v = m[1]; }
     if (o.d && p.length >= 3 && /^\d+$/.test(p[2])) v = p[0] + '/' + p[2];
+    v = v.replace(/^([\d.]+)\/32$|^([\da-f:.]+)\/128$/i, '$1$2');              // one address: same form everywhere, for deduplication
     if (valid(v)) out.push(v);
   }
   return out;
@@ -188,8 +193,9 @@ function allowed(v, AL, ALraw) {
 }
 async function pushBatch(ips, f) {
   const now = new Date().toISOString(), sc = 'external/blocklist-import (' + f.name + ')';
+  const duration = bl.duration.replace(/^(\d+)d$/, (_, n) => n * 24 + 'h');   // LAPI before 1.7 rejects days (« 7d ») and the whole batch with them
   await lapi('/v1/alerts', 'POST', [{
-    capacity: 0, decisions: ips.map(v => ({ duration: bl.duration, origin: 'blocklist-import', scenario: sc, scope: v.includes('/') ? 'Range' : 'Ip', type: 'ban', value: v })),
+    capacity: 0, decisions: ips.map(v => ({ duration, origin: 'blocklist-import', scenario: sc, scope: v.includes('/') ? 'Range' : 'Ip', type: 'ban', value: v })),
     events: [], events_count: 1, labels: null, leakspeed: '0', message: 'Import ' + f.name, scenario: sc, scenario_hash: '', scenario_version: '', simulated: false,
     source: { scope: 'Range', value: '0.0.0.0/0' }, start_at: now, stop_at: now,
   }]);
@@ -205,8 +211,10 @@ async function runNow(dry) {
     catch (e) { res.exErr = 'Allowlists indisponibles : ' + e.message; res.dur = Date.now() - t0; bl.last = res; saveCfg(); return res; }
     let ex = new Set();
     try { ex = (await lapiBanned(false)) || ex; } catch (e) { res.exErr = 'Dédoublonnage LAPI : ' + redact(e.message); }
-    const iv = bl.interval * 12e4, seen = new Set(), max = bl.max || (bl.preset === 'embedded' ? 15000 : 0);
-    let total = 0;
+    // Renewal margin: two intervals, but never more than half the ban duration, or every run would push everything again.
+    const iv = Math.min(bl.interval * 12e4, durMs(bl.duration) / 2), seen = new Set(), max = bl.max || (bl.preset === 'embedded' ? 15000 : 0);
+    // Max applies to all active imports, not to each run: start from those already in place and not due for renewal.
+    let total = max ? Object.values(imp).filter(t => t > Date.now() + iv).length : 0;
     const feeds = allFeeds().filter(feedOn);
     progress = { done: 0, total: feeds.length, current: [], pushed: 0 };
     await pool(feeds, C.FEED_CONCURRENCY, async f => {
@@ -220,7 +228,8 @@ async function runNow(dry) {
         for (const v of vals) {
           if (seen.has(v)) { st.skipped++; continue; }
           seen.add(v);
-          if (ex.has(v) || (imp[v] || 0) > Date.now() + iv || allowed(v, AL, ALraw)) { st.skipped++; res.skipped++; continue; }
+          const lim = Date.now() + iv, due = imp[v] && imp[v] <= lim;       // our own import about to expire: renew it although the LAPI still has it
+          if ((ex.has(v) && !due) || imp[v] > lim || allowed(v, AL, ALraw)) { st.skipped++; res.skipped++; continue; }
           if (max && total >= max) break;
           fresh.push(v); total++;
         }
@@ -277,7 +286,9 @@ async function op(b) {
     const channel = String(b.channel || '');
     if (channel && !notify.hasChannel(channel)) throw bad('Canal de notification inconnu');
     if (b.preset !== bl.preset) bl.over = {};
+    const interval = bl.interval;
     Object.assign(bl, { enabled: !!b.enabled, preset: b.preset, duration, interval: intIn(b.interval, 60, 5, 1440), max: intIn(b.max, 0, 0, 5000000), channel });
+    if (bl.interval < interval) bl.next = Math.min(bl.next, Date.now() + bl.interval * 6e4);  // shorter interval: applies now, not after the old one
     if (bl.enabled && !bl.next) bl.next = 1;
   } else if (b.op === 'toggle') {
     if (!allFeeds().some(f => f.id === b.id)) throw bad('Flux inconnu', 404);

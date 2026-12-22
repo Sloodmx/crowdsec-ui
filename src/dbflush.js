@@ -17,18 +17,20 @@ function sql() {
 async function run() {
   if (!C.DB_CONTAINER || running) return health;
   running = true;
+  const target = C.DB_CONTAINER;       // the setting may change during a long purge: its result must not be shown for the new container
   try {
-    const env = await docker.containerEnv(C.DB_CONTAINER);
-    if (!env) throw new Error(`Container "${C.DB_CONTAINER}" not found`);
+    const env = await docker.containerEnv(target);
+    if (!env) throw new Error(`Container "${target}" not found`);
     const user = env.POSTGRES_USER || 'postgres', db = env.POSTGRES_DB || user;
-    const r = await docker.execIn(C.DB_CONTAINER, ['psql', '-U', user, '-d', db, '-v', 'ON_ERROR_STOP=1', '-Atc', sql()], { timeout: 300000 });
+    const r = await docker.execIn(target, ['psql', '-U', user, '-d', db, '-v', 'ON_ERROR_STOP=1', '-Atc', sql()], { timeout: 300000 });
     if (r.exitCode !== 0) throw new Error((r.stderr || r.stdout).trim().slice(0, 300) || 'psql exit code ' + r.exitCode);
     const n = Number((r.stdout.match(/DELETE (\d+)/) || [])[1] || 0);
-    Object.assign(health, { ok: true, at: Date.now(), deleted: n, total: health.total + n, err: '' });
+    if (C.DB_CONTAINER === target) Object.assign(health, { ok: true, at: Date.now(), deleted: n, total: health.total + n, err: '' });
     console.log(`db flush: ${n} expired decisions removed`);
   } catch (e) {
-    Object.assign(health, { ok: false, at: Date.now(), err: redact(e.message).slice(0, 300) });
-    console.error('db flush:', health.err);
+    const err = redact(e.message).slice(0, 300);
+    if (C.DB_CONTAINER === target) Object.assign(health, { ok: false, at: Date.now(), err });
+    console.error('db flush:', err);
   } finally { running = false; }
   return health;
 }
