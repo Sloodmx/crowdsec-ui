@@ -2,8 +2,10 @@ FROM node:26-alpine
 WORKDIR /app
 ENV NODE_ENV=production
 # The app has no npm dependencies: drop npm, npx, corepack and yarn from the base image
-# (their bundled packages, such as tar, are the only source of CVEs reported by Trivy).
-RUN rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-* 
+# (their bundled packages, such as tar, are a source of CVEs reported by Trivy).
+# apk upgrade: pick up Alpine security fixes not yet in the base image (busybox CVE-2026-124747).
+RUN rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-* \
+    && apk upgrade --no-cache
 # Aucune dépendance npm : Node natif uniquement.
 COPY server.js ./
 COPY src ./src
