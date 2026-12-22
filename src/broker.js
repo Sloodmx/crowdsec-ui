@@ -36,13 +36,14 @@ const CMD0 = new Set([
   'postoverflows', 'scenarios', 'simulation', 'version',
 ]);
 /* Arguments qui redirigent cscli vers un autre fichier de configuration / base : refusés partout. */
-const DENY_ARG = new Set(['--config', '-c', '--dsn']);
+/* Toutes les formes acceptées par cscli : --config X, --config=X, -c X, -cX, et -c groupé (-ac X). */
+const DENY_ARG = /^(--(config|dsn)(=|$)|-[A-Za-z]*c)/;
 
 function validCscliArgs(args) {
   return Array.isArray(args) && args.length >= 1 && args.length <= 64
     && CMD0.has(args[0])
     && args.every(a => typeof a === 'string' && a.length <= 2048 && !a.includes('\0'))
-    && !args.some(a => DENY_ARG.has(a));
+    && !args.some(a => DENY_ARG.test(a));
 }
 
 const POD_RE = /^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$/;
