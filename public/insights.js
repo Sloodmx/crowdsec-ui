@@ -6,7 +6,7 @@
 (() => {
 const C = window.CSUI;
 if (!C || !window.I18N) return;
-const { t, esc, fmt, fd, ago, api, toast, fail, cc, list } = C;
+const { t, T, esc, fmt, fd, ago, api, toast, fail, cc, list } = C;
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 
 Object.assign(I18N.EN, {
@@ -28,6 +28,8 @@ Object.assign(I18N.EN, {
   'Langue du message': 'Message language', 'Sites les plus visés': 'Most targeted sites', 'Top chemins': 'Top paths', 'Couverture': 'Coverage', 'Échec': 'Failed',
 });
 
+/* Dates follow the UI language, not the browser locale. */
+const DL = () => (I18N.lang === 'en' ? 'en-GB' : 'fr-FR');
 const topOf = (m, n = 10) => [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, n);
 const inc = (m, k, n = 1) => { if (k) m.set(k, (m.get(k) || 0) + n); };
 
@@ -40,7 +42,7 @@ async function history() { if (!HIST || Date.now() - histAt > 10 * 6e4) { try { 
 
 C.registerView({
   id: 'sites', title: 'Sites', icon: 'globe', group: 'threats', after: 'alr', desc: 'Attaques par domaine visé : chemins, user-agents, statuts HTTP, pays et IPs.',
-  actions: `<label class="inline-field" for="siteRg"><span>${t('Période')}</span><select id="siteRg"><option value="1">1 h</option><option value="24">24 h</option><option value="48">48 h</option><option value="168">7 j</option><option value="720">30 j</option><option value="0">Tout</option></select></label>`,
+  actions: `<label class="inline-field" for="siteRg"><span>Période</span><select id="siteRg"><option value="1">1 h</option><option value="24">24 h</option><option value="48">48 h</option><option value="168">7 j</option><option value="720">30 j</option><option value="0">Tout</option></select></label>`,
   html: `<div class="c site-bar"><input id="siteQ" type="search" placeholder="Rechercher un site…" aria-label="Rechercher un site…"><p class="help" style="margin:0">Les sites viennent du contexte d'alerte (target_fqdn). Sans ce contexte, seul le service (http, ssh…) est connu.</p></div><div id="siteBody" class="stack"></div>`,
   onShow() { $('#siteRg').value = $('#rg').value; renderSites(); },
 });
@@ -59,13 +61,14 @@ function bySite(A) {
   return M;
 }
 function spark(A, w = 160, h = 34) {
-  const hrs = C.rangeH(), N = hrs <= 48 ? Math.min(hrs, 48) : Math.ceil(hrs / 24), step = (hrs * 36e5) / N, now = Date.now(), b = new Array(N).fill(0);
+  const hrs = C.rangeH(), N = hrs <= 1 ? 12 : hrs <= 48 ? hrs : Math.ceil(hrs / 24), step = (hrs * 36e5) / N, now = Date.now(), b = new Array(N).fill(0);
   for (const a of A) { const i = N - 1 - Math.floor((now - Date.parse(a.at)) / step); if (i >= 0 && i < N) b[i]++; }
   const mx = Math.max(1, ...b), pts = b.map((v, i) => `${(i / Math.max(1, N - 1) * w).toFixed(1)},${(h - 2 - v / mx * (h - 6)).toFixed(1)}`);
   return `<svg class="site-spark" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-hidden="true"><polyline points="0,${h} ${pts.join(' ')} ${w},${h}" class="sp-a"/><polyline points="${pts.join(' ')}" class="sp-l"/></svg>`;
 }
 function renderSites() {
   const D = C.data, el = $('#siteBody'); if (!el || !D) return;
+  $('.site-bar').classList.toggle('hide', !!SITE.sel);          // the search only applies to the list
   if (SITE.sel) return renderSite(SITE.sel);
   const banned = new Set((D.decisions || []).map(d => d.value));
   let S = [...bySite(D.alerts || []).values()].sort((a, b) => b.A.length - a.A.length);
@@ -76,7 +79,7 @@ function renderSites() {
     const nb = [...ips].filter(ip => banned.has(ip)).length, sc = topOf(s.A.reduce((m, a) => (inc(m, a.scenario), m), new Map()), 1)[0];
     return `<button class="c site-card" data-site="${esc(s.name)}"><div class="site-h"><span class="site-n">${esc(s.name)}</span><span class="badge${s.inferred ? '' : ' ok'}">${t(s.inferred ? 'service' : 'domaine')}</span></div>
       ${spark(s.A)}
-      <div class="site-k"><div><b>${fmt(s.A.length)}</b><small>${t('Alertes')}</small></div><div><b>${fmt(ips.size)}</b><small>${t('IPs uniques')}</small></div><div><b>${fmt(cns.size)}</b><small>${t('Pays')}</small></div><div><b>${ips.size ? Math.round(nb / ips.size * 100) : 0} %</b><small>${t('IPs bannies')}</small></div></div>
+      <div class="site-k"><div><b>${fmt(s.A.length)}</b><small>${t('Alertes')}</small></div><div><b>${fmt(ips.size)}</b><small>${t('IPs uniques')}</small></div><div><b>${fmt(cns.size)}</b><small>${T('Pays', 'Countries')}</small></div><div><b>${ips.size ? Math.round(nb / ips.size * 100) : 0} %</b><small>${t('IPs bannies')}</small></div></div>
       <div class="site-f"><span class="trunc">${sc ? esc(String(sc[0]).split('/').pop()) : ''}</span><span class="tx-muted">${t('Dernière attaque')} ${ago(last)}</span></div></button>`;
   }).join('')}</div>`;
 }
@@ -95,11 +98,11 @@ async function renderSite(name) {
   }
   const ips = M.ip.size, nb = [...M.ip.keys()].filter(ip => banned.has(ip)).length, ev = A.reduce((s, a) => s + (a.n || 0), 0);
   // Activité de la période, empilée par catégorie.
-  const hrs = C.rangeH(), hourly = hrs <= 48, N = hourly ? hrs : Math.ceil(hrs / 24), step = hourly ? 36e5 : 864e5, now = Date.now();
-  const cols = [...Array(N)].map((_, i) => { const s = new Date(now - (N - i) * step); return { v: {}, tip: s.toLocaleString(undefined, hourly ? { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' } : { weekday: 'short', day: 'numeric', month: 'short' }), xl: s.toLocaleString(undefined, hourly ? { hour: '2-digit', minute: '2-digit' } : { day: '2-digit', month: 'short' }) }; });
+  const hrs = C.rangeH(), hourly = hrs <= 48, N = hrs <= 1 ? 12 : hourly ? hrs : Math.ceil(hrs / 24), step = hrs <= 1 ? 3e5 : hourly ? 36e5 : 864e5, now = Date.now();
+  const cols = [...Array(N)].map((_, i) => { const s = new Date(now - (N - i) * step); return { v: {}, tip: s.toLocaleString(DL(), hourly ? { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' } : { weekday: 'short', day: 'numeric', month: 'short' }), xl: s.toLocaleString(DL(), hourly ? { hour: '2-digit', minute: '2-digit' } : { day: '2-digit', month: 'short' }) }; });
   for (const a of A) { const i = N - 1 - Math.floor((now - Date.parse(a.at)) / step); if (i >= 0 && i < N) { const k = C.cat(a.scenario); cols[i].v[k] = (cols[i].v[k] || 0) + 1; } }
   el.innerHTML = `<div class="site-top"><button class="xs" data-site-back>← ${t('Retour aux sites')}</button><h2 class="site-title">${esc(name)}</h2><button class="xs on ml-auto" data-xf="alr|target=${esc(C.qv(name))}">${t('Voir les alertes')}</button></div>
-    <div class="grid k">${[['Alertes', fmt(A.length)], ['IPs uniques', fmt(ips)], ['Pays', fmt(M.cn.size)], ['Événements', fmt(ev)], ['IPs bannies', `${fmt(nb)} <small>(${ips ? Math.round(nb / ips * 100) : 0} %)</small>`]].map(([l, v]) => `<div class="c stat"><div class="kpi-label">${t(l)}</div><div class="kpi-value">${v}</div></div>`).join('')}</div>
+    <div class="grid k">${[['Alertes', fmt(A.length)], ['IPs uniques', fmt(ips)], [T('Pays', 'Countries'), fmt(M.cn.size)], ['Événements', fmt(ev)], ['IPs bannies', `${fmt(nb)} <small>(${ips ? Math.round(nb / ips * 100) : 0} %)</small>`]].map(([l, v]) => `<div class="c stat"><div class="kpi-label">${t(l)}</div><div class="kpi-value">${v}</div></div>`).join('')}</div>
     <div class="c flush act-card"><div class="card-head hs-head"><h3>${t('Activité')}</h3></div><div id="siteChart" class="act-body"></div></div>
     <div class="grid g2">${list('Chemins visés', topOf(M.uri), { fmt: k => `<code>${esc(k)}</code>` })}${list('User-agents', topOf(M.ua), { fmt: k => `<span class="trunc" title="${esc(k)}">${esc(k)}</span>` })}${list('Statuts HTTP', topOf(M.st))}${list('Top scénarios', topOf(M.sc), { xf: k => 'alr|target=' + C.qv(name) + ' AND scenario=' + C.qv(k) })}${list('Top pays', topOf(M.cn), { fmt: cc })}${list('Top IPs', topOf(M.ip), { ban: true, fmt: k => `<span class="ip">${esc(k)}</span>` })}${list('Top AS', topOf(M.as))}</div>
     <div class="c flush act-card"><div class="card-head hs-head"><h3>${t('Historique (12 mois)')}</h3></div><div id="siteHist" class="act-body"><div class="empty">${t('Chargement…')}</div></div></div>`;
@@ -109,7 +112,7 @@ async function renderSite(name) {
   if (SITE.sel !== name || !$('#siteHist')) return;
   const W = new Map();
   for (const k of Object.keys(H).sort()) { const n = H[k]?.tg?.[name]; const d = new Date(k + 'T12:00:00Z'), mon = new Date(d.getTime() - ((d.getUTCDay() + 6) % 7) * 864e5).toISOString().slice(0, 10); W.set(mon, (W.get(mon) || 0) + (n || 0)); }
-  const hc = [...W.entries()].slice(-53).map(([mon, n]) => ({ v: { [t('Alertes')]: n }, tip: t('Semaine') + ' ' + new Date(mon + 'T12:00:00Z').toLocaleDateString(), xl: new Date(mon + 'T12:00:00Z').toLocaleDateString(undefined, { day: '2-digit', month: 'short' }) }));
+  const hc = [...W.entries()].slice(-53).map(([mon, n]) => ({ v: { [t('Alertes')]: n }, tip: t('Semaine') + ' ' + new Date(mon + 'T12:00:00Z').toLocaleDateString(DL()), xl: new Date(mon + 'T12:00:00Z').toLocaleDateString(DL(), { day: '2-digit', month: 'short' }) }));
   if (!hc.some(c => c.v[t('Alertes')])) { $('#siteHist').innerHTML = `<div class="empty">${t('Pas encore d\'historique pour ce site.')}</div>`; return; }
   // Une seule série : on la range sous la catégorie la plus fréquente du site pour garder sa couleur.
   const main = topOf(A.reduce((m, a) => (inc(m, C.cat(a.scenario)), m), new Map()), 1)[0]?.[0] || Object.keys(C.COL)[0];
@@ -125,12 +128,16 @@ let RPD = null;
 C.registerView({
   id: 'rp', title: 'Rapports', icon: 'activity', group: 'overview', after: 'hs', desc: 'Résumé hebdomadaire de l\'activité, conservé et envoyé à vos canaux de notification.',
   html: `<div class="c w rp-cfg" id="rpCfg"></div><div class="grid rp-wrap"><div class="c rp-list" id="rpList"></div><div class="c rp-view" id="rpView"></div></div>`,
-  loader: { ttl: 30000, fetch: async () => (RPD = await api('GET', '/api/reports')), render: () => renderRP() },
+  loader: { ttl: 30000, fetch: async () => {
+    try { return (RPD = await api('GET', '/api/reports')); }
+    catch (e) { if (!RPD) { $('#rpList').innerHTML = `<div class="empty">${esc(e.message)}</div>`; $$('#rpCfg,#rpView').forEach(x => x.classList.add('hide')); } throw e; }
+  }, render: () => renderRP() },
 });
-function renderRP() {
+function renderRP(keepCfg) {
   const data = RPD; if (!data) return;
   const cfg = data.cfg;
-  $('#rpCfg').innerHTML = `<h3>${t('Rapport hebdomadaire')}</h3>
+  $('#rpCfg').classList.remove('hide');
+  if (!keepCfg) $('#rpCfg').innerHTML = `<h3>${t('Rapport hebdomadaire')}</h3>
     <div class="toolbar rp-tb"><label class="check"><input type="checkbox" id="rpOn" ${cfg.enabled ? 'checked' : ''}> ${t('Envoi automatique')}</label>
       <div class="field"><label for="rpDay">${t('Jour')}</label><select id="rpDay">${DAYS.map((d, i) => `<option value="${i + 1}" ${cfg.day === i + 1 ? 'selected' : ''}>${t(d)}</option>`).join('')}</select></div>
       <div class="field"><label for="rpHour">${t('Heure')}</label><select id="rpHour">${[...Array(24)].map((_, h) => `<option value="${h}" ${cfg.hour === h ? 'selected' : ''}>${String(h).padStart(2, '0')}:00</option>`).join('')}</select></div>
@@ -140,36 +147,39 @@ function renderRP() {
     <p class="help">${t('Heure du serveur (variable TZ).')}</p>`;
   $('#rpList').innerHTML = `<h3>${t('Rapports')}</h3>` + (data.list.length ? `<div class="rp-items">${data.list.map(r => `<button class="rp-item${RP.open === r.id ? ' on' : ''}" data-rp="${esc(r.id)}"><b>${esc(r.id)}</b><span class="tx-muted">${esc(r.from)} → ${esc(r.to)}</span><span>${fmt(r.alerts)} ${t('alertes')}${r.delta != null ? ` <span class="delta ${r.delta > 0 ? 'up' : 'down'}">${r.delta > 0 ? '▲' : '▼'} ${Math.abs(r.delta)} %</span>` : ''}</span>${r.delivery?.length ? `<small class="${r.delivery.every(x => x.ok) ? 'tx-ok' : 'tx-err'}">${t(r.delivery.every(x => x.ok) ? 'Envoyé' : 'Échec')}</small>` : ''}</button>`).join('')}</div>` : `<div class="empty">${t('Aucun rapport pour l\'instant.')}</div>`);
   if (!RP.open && data.list[0]) openRP(data.list[0].id); else if (RP.open) openRP(RP.open); else $('#rpView').innerHTML = '';
+  $('#rpView').classList.toggle('hide', !data.list.length);      // no empty card beside "no report"
 }
-async function refreshRP() { try { RPD = await api('GET', '/api/reports'); } catch (e) { fail(e); } renderRP(); }
+/** keepCfg: leave the settings form alone, so changes not saved yet survive a generate / send / delete. */
+async function refreshRP(keepCfg) { try { RPD = await api('GET', '/api/reports'); } catch (e) { fail(e); } renderRP(keepCfg); }
 C.onCrossFilter('rp', id => { RP.open = id; C.go('rp'); });
 document.addEventListener('click', async e => {
   const it = e.target.closest('[data-rp]'); if (it) { RP.open = it.dataset.rp; $$('.rp-item').forEach(x => x.classList.toggle('on', x === it)); openRP(RP.open); return; }
   if (e.target.closest('#rpSave')) {
     try { await api('POST', '/api/reports', { op: 'config', enabled: $('#rpOn').checked, day: +$('#rpDay').value, hour: +$('#rpHour').value, lang: $('#rpLang').value, channels: $$('[data-rpch]').filter(x => x.checked).map(x => x.dataset.rpch) }); toast(t('Enregistré')); refreshRP(); } catch (err) { fail(err); }
   } else if (e.target.closest('#rpGen')) {
-    try { const r = await api('POST', '/api/reports', { op: 'generate' }); RP.open = r.id; toast(t('Rapport généré')); refreshRP(); } catch (err) { fail(err); }
+    try { const r = await api('POST', '/api/reports', { op: 'generate' }); RP.open = r.id; toast(t('Rapport généré')); refreshRP(true); } catch (err) { fail(err); }
   } else if (e.target.closest('[data-rpsend]')) {
     const b = e.target.closest('[data-rpsend]'); b.disabled = true;
-    try { await api('POST', '/api/reports', { op: 'send', id: b.dataset.rpsend }); toast(t('Envoyé')); refreshRP(); } catch (err) { fail(err); b.disabled = false; }
+    try { await api('POST', '/api/reports', { op: 'send', id: b.dataset.rpsend }); toast(t('Envoyé')); refreshRP(true); } catch (err) { fail(err); b.disabled = false; }
   } else if (e.target.closest('[data-rpdel]')) {
     const id = e.target.closest('[data-rpdel]').dataset.rpdel;
     if (!await C.confirmDlg({ title: t('Supprimer ce rapport ?'), target: [[t('Semaine'), id]], ok: t('Supprimer'), danger: true })) return;
-    try { await api('POST', '/api/reports', { op: 'delete', id }); RP.open = ''; refreshRP(); } catch (err) { fail(err); }
+    try { await api('POST', '/api/reports', { op: 'delete', id }); RP.open = ''; refreshRP(true); } catch (err) { fail(err); }
   } else if (e.target.closest('[data-rpprint]')) window.print();
 });
 async function openRP(id) {
   const v = $('#rpView'); if (!v) return;
   let r; try { r = await api('GET', '/api/reports/' + encodeURIComponent(id)); } catch (e) { v.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   if (RP.open && RP.open !== id) return; RP.open = id;
+  $$('.rp-item').forEach(x => x.classList.toggle('on', x.dataset.rp === id));
   const mx = Math.max(1, ...r.byDay.map(d => d.n));
   const tl = (title, rows, f = k => esc(k)) => rows.length ? `<div class="rp-sec"><h4>${t(title)}</h4><table>${rows.map(x => `<tr><td>${f(x[0])}</td><td class="n">${fmt(x[1])}${x[2] != null ? ` <small class="tx-muted">(${fmt(x[2])} ${t('alertes')})</small>` : ''}</td></tr>`).join('')}</table></div>` : '';
-  v.innerHTML = `<div class="rp-head"><div><h3>${t('Rapport hebdomadaire')} · ${esc(r.id)}</h3><p class="tx-muted">${t('du')} ${esc(new Date(r.from + 'T12:00:00Z').toLocaleDateString(undefined, { dateStyle: 'long' }))} ${t('au')} ${esc(new Date(r.to + 'T12:00:00Z').toLocaleDateString(undefined, { dateStyle: 'long' }))} · ${r.auto ? t('automatique') : t('manuel')} · ${fd(r.at)}</p></div>
+  v.innerHTML = `<div class="rp-head"><div><h3>${t('Rapport hebdomadaire')} · ${esc(r.id)}</h3><p class="tx-muted">${t('du')} ${esc(new Date(r.from + 'T12:00:00Z').toLocaleDateString(DL(), { dateStyle: 'long' }))} ${t('au')} ${esc(new Date(r.to + 'T12:00:00Z').toLocaleDateString(DL(), { dateStyle: 'long' }))} · ${r.auto ? t('automatique') : t('manuel')} · ${fd(r.at)}</p></div>
       <div class="rp-acts no-print"><button class="xs w" data-rpsend="${esc(r.id)}">${t('Envoyer')}</button><button class="xs" data-rpprint>${t('Imprimer / PDF')}</button><button class="xs red w" data-rpdel="${esc(r.id)}" aria-label="${t('Supprimer')}">✕</button></div></div>
-    <div class="grid k">${[['Alertes', fmt(r.alerts), r.delta], ['IPs uniques', fmt(r.ips), r.prevIps ? Math.round((r.ips - r.prevIps) / r.prevIps * 100) : null], ['Pays', fmt(r.countries)], ['Scénarios', fmt(r.scenarios)], ['Couverture', r.coverage + ' %']].map(([l, val, d]) => `<div class="c stat"><div class="kpi-label">${t(l)}</div><div class="kpi-value">${val}</div>${d != null ? `<div class="stat-foot"><span class="delta ${d > 0 ? 'up' : 'down'}">${d > 0 ? '▲' : '▼'} ${Math.abs(d)} %</span> <span>${t('vs semaine précédente')}</span></div>` : ''}</div>`).join('')}</div>
-    <div class="rp-sec"><h4>${t('Alertes par jour')}</h4><div class="rp-days">${r.byDay.map(d => `<div class="rp-day" title="${esc(d.day)} · ${fmt(d.n)}"><i style="height:${Math.max(d.n ? 6 : 2, d.n / mx * 100).toFixed(0)}%"></i><small>${esc(new Date(d.day + 'T12:00:00Z').toLocaleDateString(undefined, { weekday: 'short' }))}</small><b>${fmt(d.n)}</b></div>`).join('')}</div></div>
+    <div class="grid k">${[['Alertes', fmt(r.alerts), r.delta], ['IPs uniques', fmt(r.ips), r.prevIps ? Math.round((r.ips - r.prevIps) / r.prevIps * 100) : null], [T('Pays', 'Countries'), fmt(r.countries)], ['Scénarios', fmt(r.scenarios)], ['Couverture', r.coverage + ' %']].map(([l, val, d]) => `<div class="c stat"><div class="kpi-label">${t(l)}</div><div class="kpi-value">${val}</div>${d != null ? `<div class="stat-foot"><span class="delta ${d > 0 ? 'up' : 'down'}">${d > 0 ? '▲' : '▼'} ${Math.abs(d)} %</span> <span>${t('vs semaine précédente')}</span></div>` : ''}</div>`).join('')}</div>
+    <div class="rp-sec"><h4>${t('Alertes par jour')}</h4><div class="rp-days">${r.byDay.map(d => `<div class="rp-day" title="${esc(d.day)} · ${fmt(d.n)}"><span class="rp-bar"><i style="height:${Math.max(d.n ? 6 : 2, d.n / mx * 100).toFixed(0)}%"></i></span><small>${esc(new Date(d.day + 'T12:00:00Z').toLocaleDateString(DL(), { weekday: 'short' }))}</small><b>${fmt(d.n)}</b></div>`).join('')}</div></div>
     <div class="rp-cols">${tl('Top pays', r.topCountries, cc)}${tl('Sites les plus visés', r.topTargets)}${tl('Top scénarios', r.topScenarios)}${tl('Top chemins', r.topPaths, k => `<code>${esc(k)}</code>`)}${tl('Top AS', r.topAs)}${tl('Top IPs', r.topIps, k => `<span class="ip">${esc(k)}</span>`)}
-      ${tl('Nouvelles IPs récurrentes', r.newRecurring.map(x => [x[0], x[1], x[2]]), k => `<span class="ip">${esc(k)}</span>`).replace(/<\/td><td class="n">(\d[\d\s ,.]*)/g, `</td><td class="n">$1 ${t('jours')}`)}
+      ${tl('Nouvelles IPs récurrentes', r.newRecurring.map(x => [x[0], x[1], x[2]]), k => `<span class="ip">${esc(k)}</span>`).replace(/<\/td><td class="n">(\d+)\s*/g, `</td><td class="n">$1 ${t('jours')} `)}
       ${r.newCountries.length ? `<div class="rp-sec"><h4>${t('Nouveaux pays')}</h4><p>${r.newCountries.map(c => cc(c)).join(' · ')}</p></div>` : ''}</div>`;
 }
 })();

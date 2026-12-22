@@ -14,12 +14,14 @@
       title: 'Sign in', sub: 'Enter your credentials to access the dashboard.', user: 'Username', pass: 'Password',
       remember: 'Remember me for 30 days', submit: 'Sign in', caps: 'Caps Lock is on.', show: 'Show password', hide: 'Hide password',
       required: 'Enter your username and password.', invalid: 'Incorrect username or password.', locked: 'Too many failed attempts. Try again in 10 minutes.',
+      server: 'The server could not process the sign-in (HTTP {n}). Check the container logs.',
       network: 'Server unreachable. Check your connection.', busy: 'Signing in…', doc: 'Sign in · CrowdSec UI', secure: 'Secure session',
     },
     fr: {
       title: 'Connexion', sub: 'Entre tes identifiants pour accéder au tableau de bord.', user: 'Identifiant', pass: 'Mot de passe',
       remember: 'Se souvenir de moi pendant 30 jours', submit: 'Se connecter', caps: 'Verrouillage des majuscules activé.', show: 'Afficher le mot de passe', hide: 'Masquer le mot de passe',
       required: 'Saisis ton identifiant et ton mot de passe.', invalid: 'Identifiant ou mot de passe incorrect.', locked: 'Trop de tentatives. Réessaie dans 10 minutes.',
+      server: 'Le serveur n\'a pas pu traiter la connexion (HTTP {n}). Vérifie les logs du conteneur.',
       network: 'Serveur injoignable. Vérifie ta connexion.', busy: 'Connexion…', doc: 'Connexion · CrowdSec UI', secure: 'Session sécurisée',
     },
   };
@@ -76,7 +78,7 @@
         credentials: 'same-origin',
       });
       if (r.ok) { location.replace(next); return; }
-      showErr(r.status === 429 ? t('locked') : t('invalid'));
+      showErr(r.status === 429 ? t('locked') : r.status === 401 ? t('invalid') : t('server').replace('{n}', r.status));
       $('#pass').value = ''; $('#pass').focus();
     } catch {
       showErr(t('network'));

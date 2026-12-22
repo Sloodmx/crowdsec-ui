@@ -64,7 +64,7 @@ const DESCS = {
   al: 'IP, plages et domaines qui ne doivent jamais être bloqués.',
   bl: 'Import de listes publiques d\'IP malveillantes sous forme de décisions.',
   nf: 'Canaux et règles d\'envoi des alertes (ntfy, Gotify, webhook, Apprise).',
-  st: 'Langue, apparence et position du serveur.',
+  st: 'Interface, position du serveur, réputation CTI et connexion à CrowdSec.',
 };
 const TABS = Object.keys(TITLES);
 
@@ -117,6 +117,7 @@ const okBadge = err => (err ? `<span class="badge err" title="${esc(err)}">${t('
 /* =====================================================================
    API
    ===================================================================== */
+let lastWrite = 0;                      // time of the last successful write: a /api/data request sent before it is outdated
 async function api(m, u, b) {
   const h = {};
   if (m !== 'GET') { h['X-Requested-With'] = 'crowdsec-ui'; if (b) h['Content-Type'] = 'application/json'; }
@@ -125,6 +126,7 @@ async function api(m, u, b) {
   const txt = await r.text();
   let j = {}; try { j = txt ? JSON.parse(txt) : {}; } catch {}
   if (!r.ok) { const e = new Error(tr(j.error || ('HTTP ' + r.status))); e.status = r.status; throw e; }
+  if (m !== 'GET') lastWrite = performance.now();
   return j;
 }
 /** Session absente ou expirée : retour à la page de connexion, puis à la page courante. */
@@ -157,21 +159,35 @@ function showTip(html, x, y) {
 }
 const hideTip = () => tip.classList.remove('on');
 
-let mdReturn = null, mdCb = null;
+let mdReturn = null, mdCb = null, mdSeq = 0, mdBack = null;   // mdSeq: changes on every open/close; mdBack: reopens the current sheet (IP, alert)
 const FOCUSABLE = 'button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea,a[href],[tabindex]:not([tabindex="-1"])';
 function openModal(html, { size = '', onClose } = {}) {
+  if (!mdOpen()) mdReturn = document.activeElement;            // modal opened from a modal: keep the original element
   if (mdCb) closeModal(undefined, true);
-  mdReturn = document.activeElement; mdCb = onClose || null;
-  const box = $('#mdb'); box.className = size; box.innerHTML = html;
+  mdCb = onClose || null; mdSeq++; mdBack = null;
+  const box = $('#mdb'); box.className = size; box.innerHTML = html; box.tabIndex = -1;
   $('#md').classList.remove('hide'); document.body.style.overflow = 'hidden';
-  (box.querySelector('[autofocus]') || box.querySelector(FOCUSABLE))?.focus();
+  (box.querySelector('[autofocus]') || box.querySelector(FOCUSABLE) || box).focus();
 }
 function closeModal(v, silent) {
   if ($('#md').classList.contains('hide')) return;
   $('#md').classList.add('hide'); document.body.style.overflow = '';
-  const cb = mdCb; mdCb = null;
-  if (!silent && mdReturn?.isConnected) mdReturn.focus();
+  const cb = mdCb; mdCb = null; mdSeq++; mdBack = null;
+  if (!silent) (mdReturn?.isConnected ? mdReturn : focusTwin(mdReturn))?.focus();
   if (cb) cb(v);
+}
+/* Tables and facets are rebuilt on every render: find the new element standing for the old one (same data-* attributes, same row). */
+const FOCUS_ATTRS = ['fx', 'fmore', 'pg', 'pgsize', 'asort', 'gsort', 'dsort', 'asel', 'ipd', 'qban', 'ardel', 'undec', 'xf', 'ad'];
+function focusTwin(el) {
+  const k = el?.dataset && FOCUS_ATTRS.find(a => a in el.dataset);
+  if (!k) return el?.id ? document.getElementById(el.id) : null;
+  const sel = `[data-${k}="${CSS.escape(el.dataset[k])}"]`, row = k !== 'ad' && el.closest('tr[data-ad]');
+  return (row && $(`tr[data-ad="${CSS.escape(row.dataset.ad)}"] ${sel}`)) || $(`#content ${sel}`);
+}
+/** Runs a render and gives the focus back to the same control (keyboard use, automatic refresh). */
+function keepFocus(render) {
+  const el = document.activeElement; render();
+  if (el && el !== document.body && !el.isConnected) focusTwin(el)?.focus({ preventScroll: true });
 }
 const mdOpen = () => !$('#md').classList.contains('hide');
 
@@ -215,8 +231,9 @@ document.addEventListener('keydown', e => {
     const scope = mdOpen() ? $('#mdb') : (sb.classList.contains('open') && innerWidth < 1024 ? sb : null);
     if (!scope) return;
     const f = [...scope.querySelectorAll(FOCUSABLE)].filter(x => x.offsetParent !== null);
-    if (!f.length) return;
-    if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f[f.length - 1].focus(); }
+    if (!f.length) { e.preventDefault(); return; }
+    if (!f.includes(document.activeElement)) { e.preventDefault(); f[e.shiftKey ? f.length - 1 : 0].focus(); }
+    else if (e.shiftKey && document.activeElement === f[0]) { e.preventDefault(); f[f.length - 1].focus(); }
     else if (!e.shiftKey && document.activeElement === f[f.length - 1]) { e.preventDefault(); f[0].focus(); }
   }
 });
@@ -302,7 +319,7 @@ function renderActivity() {
   const gran = ACT.gran === 'auto' ? (h <= 48 ? 'h' : 'd') : ACT.gran === 'h' && h > 168 ? 'd' : ACT.gran;
   // Seaux alignés : heure pleine ou minuit local.
   const t1 = new Date(now); if (gran === 'h') t1.setMinutes(0, 0, 0); else t1.setHours(0, 0, 0, 0);
-  const step = gran === 'h' ? 36e5 : 864e5, start = now - h * 36e5, N = Math.max(1, Math.floor((t1 - start) / step) + 1);
+  const step = gran === 'h' ? 36e5 : 864e5, start = now - h * 36e5, N = Math.max(1, Math.ceil((t1 - start) / step) + 1);   // first bucket is partial: it holds the start of the period
   const b0 = t1.getTime() - (N - 1) * step;
   const idx = ts => { if (gran === 'd') { const d = new Date(ts); d.setHours(0, 0, 0, 0); return Math.round((d - b0) / step); } return Math.floor((ts - b0) / step); };
   const cats = Object.keys(COL), M = ACT_METRICS[ACT.metric] ? ACT.metric : 'alerts';
@@ -317,10 +334,11 @@ function renderActivity() {
   }
   const stacks = B.map(b => cats.map(c => b[c].n)), sums = stacks.map(s => s.reduce((x, y) => x + y, 0));
   // Axe Y « propre » : 0, max/2, max arrondis.
-  const raw = Math.max(1, ...sums), p10 = 10 ** Math.floor(Math.log10(raw)), top = Math.ceil(raw / (p10 / 2)) * (p10 / 2);
+  const raw = Math.max(1, ...sums), p10 = 10 ** Math.floor(Math.log10(raw)), yst = Math.max(2, p10 >= 100 ? p10 / 2 : p10 / 5), top = Math.ceil(raw / yst) * yst;   // even, so that top / 2 is a whole number
   const W = Math.max(320, Math.round(el.clientWidth || 900)), H = 260, L = 52, R = 12, T = 14, Bm = 28, cw = (W - L - R) / N, bw = Math.max(2, Math.min(cw * (N > 60 ? .8 : .72), 120));
   const y = v => T + (H - T - Bm) * (1 - v / top);
-  const lbl = i => { const d = new Date(b0 + i * step); return gran === 'h' ? d.toLocaleString(DTL(), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString(DTL(), { month: 'short', day: '2-digit' }); };
+  // Day labels are read at noon: across a DST change, b0 + i days can fall at 23:00 the day before.
+  const lbl = i => { const d = new Date(b0 + i * step + (gran === 'd' ? 432e5 : 0)); return gran === 'h' ? d.toLocaleString(DTL(), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString(DTL(), { month: 'short', day: '2-digit' }); };
   const every = Math.max(1, Math.ceil(N / Math.floor((W - L) / (gran === 'h' ? 90 : 70))));
   const xl = i => { const d = new Date(b0 + i * step); return gran === 'h' ? (d.getHours() === 0 ? d.toLocaleDateString(DTL(), { month: 'short', day: '2-digit' }) : d.toLocaleTimeString(DTL(), { hour: '2-digit', minute: '2-digit' })) : lbl(i); };
   let svg = `<svg class="act-svg" viewBox="0 0 ${W} ${H}" width="100%" height="${H}" role="img" aria-label="${esc(t(ACT_METRICS[M].l))}"><defs>${cats.map((c, k) => `<linearGradient id="actg${k}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${COL[c]}" stop-opacity=".85"/><stop offset="1" stop-color="${COL[c]}" stop-opacity=".85"/></linearGradient>`).join('')}</defs>`;
@@ -334,8 +352,8 @@ function renderActivity() {
   });
   svg += '</svg>';
   const all = Object.values(totals).reduce((s, x) => s + x.n, 0) || 0;
-  $('#tsTabs').innerHTML = Object.entries(ACT_METRICS).map(([k, m]) => `<button type="button" role="tab" class="act-tab" data-actm="${k}" aria-selected="${k === M}"><span class="act-tl">${t(m.l)} <span class="act-i" title="${esc(t(m.info))}" aria-label="${esc(t(m.info))}">i</span></span><b>${kfmt(tot[k].n)}</b></button>`).join('')
-    + `<div class="act-gran seg" role="group" aria-label="${t('Granularité')}">${[['auto', 'Auto'], ['h', 'Heure'], ['d', 'Jour']].map(([v, l]) => `<button type="button" data-actg="${v}" aria-pressed="${ACT.gran === v}">${t(l)}</button>`).join('')}</div>`;
+  $('#tsTabs').innerHTML = `<div role="tablist" class="tablist" aria-label="${t('Métrique')}">` + Object.entries(ACT_METRICS).map(([k, m]) => `<button type="button" role="tab" class="act-tab" data-actm="${k}" aria-selected="${k === M}"><span class="act-tl">${t(m.l)} <span class="act-i" title="${esc(t(m.info))}" aria-label="${esc(t(m.info))}">i</span></span><b title="${fmt(tot[k].n)}">${tot[k].n >= 1e6 ? kfmt(tot[k].n) : fmt(tot[k].n)}</b></button>`).join('')
+    + `</div><div class="act-gran seg" role="group" aria-label="${t('Granularité')}">${[['auto', 'Auto'], ['h', 'Heure'], ['d', 'Jour']].map(([v, l]) => `<button type="button" data-actg="${v}" aria-pressed="${ACT.gran === v}">${t(l)}</button>`).join('')}</div>`;
   el.innerHTML = sums.some(Boolean) ? svg : `<div class="empty act-empty">${t('Aucune donnée')}</div>`;
   $('#tsLeg').innerHTML = cats.filter(c => totals[c]?.n).sort((a, b) => totals[b].n - totals[a].n).map(c => `<button class="act-leg" data-xf="alr|category=${esc(qv(c))}" title="${t('Cliquer pour filtrer')}"><span class="act-dot" style="background:${COL[c]}"></span><span class="act-ln">${esc(c)}</span><b>${kfmt(totals[c].n)}</b><span class="act-pc">${(totals[c].n / all * 100).toFixed(1)}%</span></button>`).join('') || '';
   ACT.data = { stacks, sums, cats, lbl, gran, step, b0 };
@@ -371,7 +389,7 @@ try { matchMedia('(prefers-color-scheme: light)').addEventListener('change', () 
 /* =====================================================================
    ÉTAT GLOBAL, CHARGEMENT ET RENDU PARESSEUX
    ===================================================================== */
-let D = { alerts: [], decisions: [] }, tab = 'dash', loading = null;
+let D = { alerts: [], decisions: [] }, tab = 'dash', loading = null, loadKey = '', loadAt = 0;
 const dirty = new Set();               // vues dépendant de D à re-rendre quand elles deviennent visibles
 const DATA_VIEWS = ['dash', 'map', 'dec', 'alr'];
 const RENDER = {};                      // tab -> fonction de rendu
@@ -398,8 +416,12 @@ function paintSnapshot() {
   } catch { return false; }
 }
 async function load(fresh) {
-  if (loading && !fresh) return loading;
-  if (loading) await loading.catch(() => {});
+  // A request in flight is reused only if it still answers the question (same period, no ban / delete since it was sent).
+  while (loading) {
+    if (!fresh && loadKey === snapKey() && loadAt >= lastWrite) return loading;
+    await loading.catch(() => {});
+  }
+  loadKey = snapKey(); loadAt = performance.now();
   const rf = $('#rf'); rf.classList.add('is-loading'); rf.setAttribute('aria-busy', 'true');
   loading = (async () => {
     try {
@@ -433,6 +455,8 @@ function ensure(v, force) {
   if (L.p) return;
   L.p = L.fetch().then(d => { L.data = d; L.at = Date.now(); if (tab === v) L.render(); }).catch(e => { if (tab === v) showErr(e); }).finally(() => { L.p = null; });
 }
+/* Topbar controls appear only where they act: period (Alerts and Sites have their own selector) and external blocklists. */
+const TOP_RG = new Set(['dash', 'map', 'scn', 'mt']), TOP_EXT = new Set(['dash', 'map', 'alr', 'sites', 'dec', 'scn']);
 /** En-tête de page (titre, description, fil d'Ariane, actions propres à la vue). */
 function updateHeader() {
   const v = tab;
@@ -443,6 +467,7 @@ function updateHeader() {
   while (g && !g.classList.contains('nav-group')) g = g.previousElementSibling;
   $('#crumbGroup').textContent = g ? g.textContent.trim() : '';
   $$('#pageActions .pa').forEach(p => p.classList.toggle('hide', p.dataset.pa !== v));
+  $('.ext-toggle').classList.toggle('hide', !TOP_EXT.has(v)); $('#rg').classList.toggle('hide', !TOP_RG.has(v));
   document.title = t(TITLES[v]) + ' · CrowdSec UI';
 }
 function go(v, { focus } = {}) {
@@ -477,7 +502,20 @@ async function loadHealth() {
     hset('#hDdns', h.ddns.errors ? 'warn' : h.ddns.last ? 'ok' : '', h.ddns.running ? '…' : h.ddns.errors ? h.ddns.errors + ' ' + t('erreur(s)') : h.ddns.last ? ago(h.ddns.last) : t('jamais'));
     hset('#hBl', h.blocklists.running ? 'warn' : h.blocklists.errors ? 'warn' : h.blocklists.last ? 'ok' : '', h.blocklists.running ? t('import…') : h.blocklists.last ? ago(h.blocklists.last) : t('jamais'));
   } catch (e) { hset('#hLapi', 'err', t('erreur'), e.message); }
+  healthSum();
 }
+/** One-line health summary: worst component and how many others need attention, or "Operational". */
+function healthSum() {
+  const rows = $$('#hList .hrow'), bad = [...rows.filter(r => r.dataset.s === 'err'), ...rows.filter(r => r.dataset.s === 'warn')];
+  const s = bad[0]?.dataset.s || ($('#hLapi').dataset.s === 'ok' ? 'ok' : ''), txt = r => r.querySelector('.hl').textContent + ' : ' + r.querySelector('.hv').textContent;
+  $('#health').dataset.s = s;
+  $('#hSum').title = bad.map(txt).join('\n') || t('Détail par composant');
+  const v = bad.length ? txt(bad[0]) + (bad.length > 1 ? ` (+${bad.length - 1})` : '') : t(s === 'ok' ? 'Opérationnel' : 'Connexion…');
+  if ($('#hState').textContent !== v) $('#hState').textContent = v;      // live region: announce changes only
+}
+function healthOpen(o) { $('#hList').classList.toggle('hide', !o); $('#hSum').setAttribute('aria-expanded', String(o)); }
+healthOpen(ls.get('hOpen', '0') === '1');
+$('#hSum').onclick = () => { const o = $('#hSum').getAttribute('aria-expanded') !== 'true'; ls.set('hOpen', o ? '1' : '0'); healthOpen(o); };
 
 /* =====================================================================
    UTILISATEUR CONNECTÉ / DÉCONNEXION
@@ -500,20 +538,23 @@ $('#logout').onclick = async () => {
 /* =====================================================================
    FILTRES : parseur, puces actives, insertion de champs
    ===================================================================== */
+const isFld = f => { f = f.toLowerCase(); return f === 'at' || Object.hasOwn(FLD, f); };
 function parseQ(q) {
   const O = [[]];
-  for (const m of q.matchAll(/(?:(\w+)(>=|<=|<>|:|=|>|<)("[^"]*"|\S+)|"([^"]*)"|(\S+))/g)) {
+  for (const m of q.matchAll(/(?:(\w+)(>=|<=|<>|:|=|>|<)("(?:\\"|[^"])*"|\S+)|"((?:\\"|[^"])*)"|(\S+))/g)) {
     if (m[5] === 'OR') { O.push([]); continue; }
     if (m[5] === 'AND') continue;
-    O[O.length - 1].push(m[1] ? { f: m[1].toLowerCase(), o: m[2], v: m[3].replace(/^"|"$/g, '').toLowerCase() } : { f: null, o: ':', v: (m[4] ?? m[5]).toLowerCase() });
+    if (/^\w+(>=|<=|<>|:|=|>|<)$/.test(m[0]) && isFld(m[0].match(/^\w+/)[0])) continue;      // "ip:" still being typed
+    if (m[1] && !isFld(m[1])) { O[O.length - 1].push({ f: null, o: ':', v: m[0].replace(/"/g, '').toLowerCase() }); continue; }   // IPv6, URL...: plain text
+    O[O.length - 1].push(m[1] ? { f: m[1].toLowerCase(), o: m[2], v: m[3].replace(/^"|"$/g, '').replace(/\\"/g, '"').toLowerCase() } : { f: null, o: ':', v: (m[4]?.replace(/\\"/g, '"') ?? m[5]).toLowerCase() });
   }
   return O.filter((g, i) => g.length || i === 0);
 }
-const qv = v => (/[\s"]/.test(v) || !v ? `"${String(v).replace(/"/g, '')}"` : v);
+const qv = v => (/[\s"]/.test(v) || !v ? `"${String(v).replace(/"/g, '\\"')}"` : v);
 const serQ = O => O.filter(g => g.length).map(g => g.map(c => (c.f ? c.f + c.o : '') + qv(c.v)).join(' AND ')).join(' OR ');
 const FLD = {
   ip: a => a.ip, source: a => a.ip, value: a => a.ip, scenario: a => a.scenario, reason: a => a.scenario, country: a => a.cn, as: a => a.as, machine: a => a.m,
-  origin: a => a.org, type: a => a.type, decision: a => (a.dec ? 'active' : ''), simulated: a => (a.sim ? 'true' : 'false'), category: a => cat(a.scenario),
+  origin: a => a.org, type: a => a.type, decision: a => (a.dec ? (bannedBy(a) ? 'active' : 'expired') : ''), simulated: a => (a.sim ? 'true' : 'false'), category: a => cat(a.scenario),
   target: a => a.tg, domain: a => a.tg, uri: a => a.uri, path: a => a.uri, ua: a => a.ua, useragent: a => a.ua, verb: a => a.vb, method: a => a.vb, status: a => a.st,
   service: a => a.svc, logtype: a => a.lt, user: a => a.usr, kind: a => a.kd, id: a => a.id, events: a => a.n, range: a => a.rg, date: a => a.at,
 };
@@ -523,15 +564,15 @@ const FLD_MULTI = { target: a => a.tgs, domain: a => a.tgs, uri: a => a.uris, pa
 const cmpOp = (x, o, y) => (o === '>' ? x > y : o === '<' ? x < y : o === '>=' ? x >= y : o === '<=' ? x <= y : x === y);
 const tst = (a, c) => {
   if (/[<>]/.test(c.o) && c.o !== '<>') {
-    if (c.f === 'date' || c.f === 'at') { const x = Date.parse(a.at), y = Date.parse(/^\d{4}-\d\d-\d\d$/.test(c.v) ? c.v + 'T00:00' : c.v.toUpperCase()); return Number.isFinite(x) && Number.isFinite(y) && cmpOp(x, c.o, y); }
+    if (c.f === 'date' || c.f === 'at') { const x = Date.parse(a.at), day = /^\d{4}-\d\d-\d\d$/.test(c.v), y = Date.parse(day ? c.v + (c.o === '>' || c.o === '<=' ? 'T23:59:59.999' : 'T00:00') : c.v.toUpperCase()); return Number.isFinite(x) && Number.isFinite(y) && cmpOp(x, c.o, y); }
     const x = parseFloat(FLD[c.f]?.(a)), y = parseFloat(c.v); return Number.isFinite(x) && Number.isFinite(y) && cmpOp(x, c.o, y);
   }
   if (c.f && FLD_MULTI[c.f] && FLD_MULTI[c.f](a)?.length && c.o !== '<>') return FLD_MULTI[c.f](a).some(v => tst({ ...a, [c.f === 'uri' || c.f === 'path' ? 'uri' : 'tg']: v, tgs: null, uris: null }, c));
   if (c.f && FLD_MULTI[c.f] && FLD_MULTI[c.f](a)?.length && c.o === '<>') return FLD_MULTI[c.f](a).every(v => tst({ ...a, [c.f === 'uri' || c.f === 'path' ? 'uri' : 'tg']: v, tgs: null, uris: null }, c));
-  if ((c.f === 'date' || c.f === 'at') && c.o !== '<>') { const d = new Date(a.at); if (isNaN(d)) return false; const iso = new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 16).replace('T', ' '); return c.o === '=' ? iso.startsWith(c.v) : iso.includes(c.v); }
+  if (c.f === 'date' || c.f === 'at') { const d = new Date(a.at); if (isNaN(d)) return false; const iso = new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 16).replace('T', ' '); const v = c.v.replace('t', ' '); return c.o === '=' ? iso.startsWith(v) : c.o === '<>' ? !iso.startsWith(v) : iso.includes(v); }
   const raw = c.f ? (FLD[c.f]?.(a) ?? '') : [a.ip, a.scenario, a.cn, cname(a.cn), a.as, a.m, a.msg, a.tg, a.uri].join(' ');
   const s = String(raw).toLowerCase();
-  if (c.f === 'country' && c.o !== '<>') { const x = c.v; if (s === x || cname(a.cn).toLowerCase() === x) return true; if (c.o === '=') return false; }
+  if (c.f === 'country') { const n = cname(a.cn).toLowerCase(), eq = s === c.v || n === c.v; return c.o === '<>' ? !eq : eq || (c.o === ':' && (c.v.length > 2 ? n : s).includes(c.v)); }
   return c.o === '=' ? s === c.v : c.o === '<>' ? s !== c.v : s.includes(c.v);
 };
 const filtO = (arr, O) => arr.filter(a => O.some(g => g.every(c => tst(a, c))));
@@ -556,7 +597,7 @@ document.addEventListener('click', e => {
     const v = inp.value.trim();
     inp.value = (v ? v + ' AND ' : '') + ins.dataset.ins;
     inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length);
-    if (/[^:]$/.test(ins.dataset.ins)) { renderActiveChips(id); FILTER_RENDER[id](); }
+    if (/[^:=]$/.test(ins.dataset.ins)) { renderActiveChips(id); FILTER_RENDER[id](); }
     return;
   }
   const clr = e.target.closest('[data-clear]');
@@ -582,24 +623,27 @@ document.addEventListener('click', e => { const x = e.target.closest('[data-xf]'
 /* =====================================================================
    DASHBOARD
    ===================================================================== */
-const topN = (a, f, n = 8) => { const m = {}; a.forEach(x => { const k = f(x); if (k) m[k] = (m[k] || 0) + 1; }); return Object.entries(m).sort((a, b) => b[1] - a[1]).slice(0, n); };
+const topN = (a, f, n = 8) => { const m = {}; a.forEach(x => { const k = f(x); if (k) m[k] = (m[k] || 0) + 1; }); const all = Object.entries(m).sort((a, b) => b[1] - a[1]), r = all.slice(0, n); r.total = all.reduce((s, e) => s + e[1], 0); return r; };
 /** IPs ayant une décision active (mémorisé par jeu de données). */
 const BANNED = new WeakMap();
 const bannedSet = () => { let b = BANNED.get(D); if (!b) BANNED.set(D, b = new Set((D.decisions || []).map(d => d.value))); return b; };
+/** Active decision value covering an alert: its IP, or its range when the whole range is banned ('' if none). */
+const bannedBy = a => (bannedSet().has(a.ip) ? a.ip : a.rg && bannedSet().has(a.rg) ? a.rg : '');
 /** Classement : barres de proportion, filtrage croisé au clic (xf), bouton de ban rapide (ban). */
 function list(title, r, { ban = false, fmt: f = k => esc(k), xf = null } = {}) {
-  const mx = r[0] ? r[0][1] : 1, tot = r.reduce((s, [, v]) => s + v, 0) || 1;
+  const mx = r[0] ? r[0][1] : 1, tot = r.total || r.reduce((s, [, v]) => s + v, 0) || 1;
   return `<div class="c"><h3>${t(title)}</h3><div class="rows">${r.map(([k, v], i) => {
     const lbl = f(k), x = xf ? xf(k) : null;
-    return `<div class="row"><span class="row-k"><b class="rank">${i + 1}</b>${x ? `<button class="row-link" data-xf="${esc(x)}" title="${t('Cliquer pour filtrer')}">${lbl}</button>` : `<span class="row-label">${lbl}</span>`}</span>
+    return `<div class="row"><span class="row-k"><b class="rank">${i + 1}</b>${x ? `<button class="row-link" data-xf="${esc(x)}" title="${esc(k)}&#10;${t('Cliquer pour filtrer')}">${lbl}</button>` : `<span class="row-label">${lbl}</span>`}</span>
       <span class="row-v">${fmt(v)} <small>${(v / tot * 100).toFixed(0)}%</small>${ban ? (bannedSet().has(k) ? `<button class="dec-pill on" data-xf="dec|ip=${esc(qv(k))}" title="${t('Voir les décisions actives')}">${ICO.shield}<span>${t('Banni')}</span></button>` : `<button class="red xs w" data-qban="${esc(k)}" aria-label="${t('Bannir')} ${esc(k)}">ban</button>`) : ''}</span><i style="width:${v / mx * 100}%"></i></div>`;
   }).join('') || `<div class="empty">${t('Aucune donnée')}</div>`}</div></div>`;
 }
 RENDER.dash = function renderDash() {
   const A = D.alerts, h = +$('#rg').value;
-  const kpis = [['Alertes', A.length, 'shield', 'red', 'alr'], ['IPs uniques', new Set(A.map(a => a.ip)).size, 'globe', 'green'], ['Pays', new Set(A.map(a => a.cn).filter(Boolean)).size, 'map', 'blue', 'map'],
+  // Alerts, unique IPs and events are shown (and charted) by the activity tabs.
+  const kpis = [[T('Pays', 'Countries'), new Set(A.map(a => a.cn).filter(Boolean)).size, 'map', 'blue', 'map'],
     ['Scénarios', new Set(A.map(a => a.scenario)).size, 'layers', 'purple'], ['IPs bannies', D.bans?.total ?? D.decisions.length, 'gavel', 'red', 'dec', D.bans ? `${fmt(D.bans.local)} ${t('locales')} · ${fmt(D.bans.ext)} ${t('blocklists')} · ${fmt(D.bans.capi)} CAPI` : ''],
-    ['Couverture', A.length ? Math.round(A.filter(a => a.dec > 0).length / A.length * 100) + ' %' : '0 %', 'shield', 'green'], ['Événements', A.reduce((s, a) => s + (a.n || 0), 0), 'activity', 'amber']];
+    ['Couverture', A.length ? Math.round(A.filter(a => a.dec > 0).length / A.length * 100) + ' %' : '0 %', 'shield', 'green']];
   $('#kpi').innerHTML = kpis.map(([l, v, ic, cl, to, sub]) => `<div class="c kpi${to ? ' link' : ''}"${to ? ` data-t="${to}" role="button" tabindex="0"` : ''}${sub ? ` title="${esc(sub)}"` : ''}><div class="kpi-icon ${cl}">${ICO[ic]}</div><div><div class="kpi-label">${t(l)}</div><div class="kpi-value">${typeof v === 'number' ? fmt(v) : v}</div>${sub ? `<div class="kpi-sub">${esc(sub)}</div>` : ''}</div></div>`).join('');
   renderActivity();
   const ipCn = new Map(A.map(a => [a.ip, a.cn]));
@@ -683,9 +727,10 @@ const ipActions = ip => `<button data-copy="${esc(ip)}">${ICO.copy} ${t('Copier 
 
 async function ipDlg(ip) {
   openModal(`<h3 id="mdTitle" class="ip">${esc(ip)}</h3><div class="empty">${t('Chargement…')}</div>`);
+  const seq = mdSeq; mdBack = () => ipDlg(ip);
   let info;
   try { info = await api('GET', '/api/ipinfo?ip=' + encodeURIComponent(ip)); } catch (e) { info = { decisions: [], alerts: [], err: e.message }; }
-  if (!mdOpen()) return;
+  if (seq !== mdSeq) return;                                   // closed or replaced by another dialog meanwhile
   $('#mdb').innerHTML = `<h3 id="mdTitle" class="ip">${esc(ip)} <button class="xs copy-btn" data-copy="${esc(ip)}" aria-label="${t('Copier l\'IP')}">${ICO.copy}</button></h3>
     <div class="info-grid">${infoCell('Pays', cc(info.cn))}${infoCell('AS', esc(info.as || '-') + (info.asn ? ` <span class="tx-muted">AS${esc(info.asn)}</span>` : ''))}${infoCell('Plage', `<span class="ip">${esc(info.range || '-')}</span>`)}</div>
     ${info.geo === 'ipwho.is' ? `<p class="help" style="margin-top:-6px">${t('Pays et AS fournis par ipwho.is (IP inconnue des alertes CrowdSec).')}</p>` : ''}
@@ -753,9 +798,10 @@ function eventsTable(evs) {
 }
 async function showAlert(id) {
   openModal(`<h3 id="mdTitle">${t('Alerte')} #${esc(id)}</h3><div class="empty">${t('Chargement…')}</div>`, { size: 'xl' });
+  const seq = mdSeq; mdBack = () => showAlert(id);
   try {
     const a = await api('GET', '/api/alert/' + id);
-    if (!mdOpen()) return;
+    if (seq !== mdSeq) return;
     const src = a.source || {}, ip = src.ip || src.value || '', cx = a.ctx || {}, [au, nm] = String(a.scenario || '').includes('/') ? String(a.scenario).split(/\/(.*)/s) : ['', a.scenario || ''];
     const act = new Set(D.decisions.map(d => String(d.id))), hub = hubScen(a.scenario);
     const lat = +src.latitude, lon = +src.longitude, geo = Number.isFinite(lat) && Number.isFinite(lon) && (lat || lon);
@@ -773,25 +819,25 @@ async function showAlert(id) {
       </div>
       <div class="ad-banner">${ICO.activity}<span>${t('{n} événements ont déclenché {s} depuis {ip}').replace('{n}', `<b>${fmt(evN)}</b>`).replace('{s}', `<b>${esc(a.scenario)}</b>`).replace('{ip}', `<b class="ip">${esc(ip || '-')}</b>`)}${a.start_at && a.stop_at ? ` <span class="tx-muted">· ${fd(a.start_at)} → ${fd(a.stop_at)}</span>` : ''}</span></div>
       ${a.message ? `<p class="tx-muted ad-msg">${esc(a.message)}</p>` : ''}
-      <div class="md-section"><h4>${t('Décisions prises')}${a.decisionsTotal > (a.decisions || []).length ? ` <span class="tx-muted">(${fmt(a.decisions.length)} / ${fmt(a.decisionsTotal)})</span>` : ''}</h4>${(a.decisions || []).length ? `<div class="tw"><table><tr><th>ID</th><th>${t('Type')}</th><th>${t('Valeur')}</th><th>${t('Durée')}</th><th>${t('Origine')}</th><th>${t('État')}</th><th></th></tr>${a.decisions.map(d => { const on = act.has(String(d.id)); return `<tr><td class="tx-muted">#${esc(d.id)}</td><td>${dtag(d)}</td><td class="ip">${esc(d.value)}</td><td title="${esc(d.duration || '')}">${fmtDur(d.duration)}</td><td>${esc(d.origin || '-')}</td><td>${on ? `<button class="dec-pill on" data-xf="dec|ip=${esc(qv(d.value))}">${ICO.shield}<span>${t('Active')}</span></button>` : `<span class="dec-pill">${t('Expirée')}</span>`}</td><td class="n">${on ? `<button class="xs w" data-undec="${esc(d.id)}|${esc(d.value)}">${t('Débannir')}</button>` : ''}</td></tr>`; }).join('')}</table></div>` : `<div class="empty" style="padding:10px">${t('Aucune décision')}</div>`}</div>
+      <div class="md-section"><h4>${t('Décisions prises')}${a.decisionsTotal > (a.decisions || []).length ? ` <span class="tx-muted">(${fmt(a.decisions.length)} / ${fmt(a.decisionsTotal)})</span>` : ''}</h4>${(a.decisions || []).length ? `<div class="tw"><table><tr><th>ID</th><th>${t('Type')}</th><th>${t('Valeur')}</th><th>${t('Durée')}</th><th>${t('Origine')}</th><th>${t('État')}</th><th></th></tr>${a.decisions.map(d => { const on = act.has(String(d.id)); return `<tr><td class="tx-muted">#${esc(d.id)}</td><td>${dtag(d)}</td><td class="ip">${esc(d.value)}</td><td title="${esc(d.duration || '')}">${durSec(d.duration) < 0 ? ago(Date.now() + durSec(d.duration) * 1000) : fmtDur(d.duration)}</td><td>${esc(d.origin || '-')}</td><td>${on ? `<button class="dec-pill on" data-xf="dec|ip=${esc(qv(d.value))}">${ICO.shield}<span>${t('Active')}</span></button>` : `<span class="dec-pill">${t('Expirée')}</span>`}</td><td class="n">${on ? `<button class="xs w" data-undec="${esc(d.id)}|${esc(d.value)}">${t('Débannir')}</button>` : ''}</td></tr>`; }).join('')}</table></div>` : `<div class="empty" style="padding:10px">${t('Aucune décision')}</div>`}</div>
       <div class="md-section"><h4>${t('Contexte')}</h4>${(a.meta || []).length ? `<div class="ctx-t">${a.meta.map(m => `<div class="ctx-k">${esc(m.key)}</div><div class="ctx-v">${(m.values.length ? m.values : ['']).map(v => `<code>${esc(v)}</code>`).join('')}</div>`).join('')}</div>` : `<div class="empty" style="padding:10px">${t('Aucun contexte d\'alerte (voir console/context.yaml de CrowdSec).')}</div>`}</div>
       <details class="md-section ad-ev" ${(a.meta || []).length ? '' : 'open'}><summary><h4>${t('Événements')} (${fmt(a.eventsTotal || 0)})</h4></summary>${(a.events || []).length ? eventsTable(a.events) : `<div class="empty" style="padding:10px">${t('Aucune donnée')}</div>`}</details>
       <div class="md-actions"><button data-md="no">${t('Fermer')}</button>${ip ? `<button data-ipd="${esc(ip)}">${t('Fiche de l\'IP')}</button>` : ''}</div>`;
     if (ip) api('GET', '/api/cti?ip=' + encodeURIComponent(ip)).then(r => { const el = $(`[data-ctib="${CSS.escape(ip)}"]`); if (el && r?.data) el.innerHTML = (r.data.known === false ? repBadge('unknown') : repBadge(r.data.reputation)) + ` <small class="tx-muted">CTI</small>`; }).catch(() => {});
-  } catch (e) { closeModal(false); fail(e); }
+  } catch (e) { if (seq === mdSeq) closeModal(false); fail(e); }
 }
 document.addEventListener('click', async e => {
   const q = e.target.closest('[data-qban]'); if (q) { banDlg(q.dataset.qban); return; }
   const alq = e.target.closest('[data-alq]'); if (alq) { alQuickDlg(alq.dataset.alq); return; }
   const ipd = e.target.closest('[data-ipd]'); if (ipd) { ipDlg(ipd.dataset.ipd); return; }
   const un = e.target.closest('[data-undec]');
-  if (un) { const [id, v] = un.dataset.undec.split('|'); const wasOpen = mdOpen() ? $('#mdTitle')?.textContent : null; if (await unbanDecision(id, v) && wasOpen) un.closest('tr')?.remove(); return; }
+  if (un) { const [id, v] = un.dataset.undec.split('|'); const back = mdBack; if (await unbanDecision(id, v)) D.decisions = D.decisions.filter(d => (/^\d+$/.test(id) ? String(d.id) !== id : d.value !== v)); if (back && !mdOpen()) back(); return; }
   const ad = e.target.closest('[data-ardel]');
   if (ad) {
-    const id = ad.dataset.ardel;
+    const id = ad.dataset.ardel, back = mdBack;
     if (await confirmDlg({ title: t('Supprimer cette alerte ?'), target: [['#', id]], ok: t('Supprimer'), danger: true })) {
       try { await api('DELETE', '/api/alert/' + id); toast(t('Alerte supprimée')); load(); } catch (x) { fail(x); }
-    }
+    } else if (back && !mdOpen()) back();
     return;
   }
   const r = e.target.closest('tr[data-ad]'); if (r && !e.target.closest('button,a,input,label,td.sel')) showAlert(r.dataset.ad);
@@ -801,7 +847,7 @@ document.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === 
 /* =====================================================================
    TRI, EXPORTS
    ===================================================================== */
-let decSort = { k: 'id', d: -1 }, alrSort = { k: 'id', d: -1 };
+let decSort = { k: 'id', d: -1 }, alrSort = { k: 'at', d: -1 }, grpSort = { k: 'n', d: -1 };
 const sortArrow = (k, s) => (s.k === k ? (s.d > 0 ? ' ▲' : ' ▼') : '');
 const ariaSort = (k, s) => `aria-sort="${s.k === k ? (s.d > 0 ? 'ascending' : 'descending') : 'none'}"`;
 const cmpVals = (x, y) => (typeof x === 'number' && typeof y === 'number' ? x - y : String(x ?? '').toLowerCase().localeCompare(String(y ?? '').toLowerCase(), LOC()));
@@ -814,10 +860,12 @@ function fmtDur(v) {
   const J = T('j', 'd');
   return d ? `${fmt(d)} ${J}${h ? ' ' + h + ' h' : ''}` : h ? `${h} h${m ? ' ' + m + ' min' : ''}` : `${m || 1} min`;
 }
-const DEC_VAL = { value: d => d.value || '', type: d => d.type || '', scenario: d => d.scenario || '', origin: d => d.origin || '', cn: d => cname(d.cn), at: d => Date.parse(d.at) || 0, duration: d => durSec(d.duration), id: d => +d.id || 0 };
-const ALR_VAL = { id: a => +a.id || 0, at: a => Date.parse(a.at) || 0, scenario: a => a.scenario || '', ip: a => a.ip || '', cn: a => cname(a.cn), as: a => a.as || '', m: a => a.m || '', org: a => a.org || '', dec: a => +a.dec || 0,
+/** Sort key of an address: 9.0.0.1 comes before 10.0.0.1. */
+const ipKey = v => (/^[\d./]+$/.test(v || '') ? v.replace(/\d+/g, n => n.padStart(3, '0')) : v || '');
+const DEC_VAL = { value: d => ipKey(d.value), type: d => d.type || '', scenario: d => d.scenario || '', origin: d => d.origin || '', cn: d => cname(d.cn), at: d => Date.parse(d.at) || 0, duration: d => durSec(d.duration), id: d => +d.id || 0 };
+const ALR_VAL = { id: a => +a.id || 0, at: a => Date.parse(a.at) || 0, scenario: a => a.scenario || '', ip: a => ipKey(a.ip), cn: a => cname(a.cn), as: a => a.as || '', m: a => a.m || '', org: a => a.org || '', dec: a => +a.dec || 0,
   tg: a => a.tg || '', uri: a => a.uri || '', ua: a => a.ua || '', st: a => +a.st || 0, svc: a => a.svc || '', n: a => +a.n || 0, kd: a => a.kd || '' };
-const GRP_VAL = { ip: x => x.ip || '', cn: x => cname(x.cn), as: x => x.as || '', n: x => x.n || 0, at: x => Date.parse(x.at) || 0 };
+const GRP_VAL = { ip: x => ipKey(x.ip), cn: x => cname(x.cn), as: x => x.as || '', n: x => x.n || 0, at: x => Date.parse(x.at) || 0 };
 const sortBy = (arr, map, s) => { const f = map[s.k] || Object.values(map)[0]; return arr.slice().sort((a, b) => cmpVals(f(a), f(b)) * s.d); };
 const thSort = (cols, s, attr) => cols.map(([k, l]) => `<th class="sortable" data-${attr}="${k}" ${ariaSort(k, s)} tabindex="0"><span>${t(l)}</span>${sortArrow(k, s)}</th>`).join('');
 function download(name, type, content) {
@@ -829,12 +877,13 @@ function downloadCsv(name, headers, rows) {
   const q = v => { let x = String(v ?? ''); if (/^[=+\-@\t\r]/.test(x)) x = "'" + x; return '"' + x.replace(/"/g, '""') + '"'; };
   download(name, 'text/csv;charset=utf-8', '﻿' + [headers, ...rows].map(r => r.map(q).join(',')).join('\r\n'));
 }
-const stamp = () => new Date().toISOString().slice(0, 10);
+const stamp = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };   // local date
 document.addEventListener('click', e => {
-  const ds = e.target.closest('[data-dsort]'); if (ds) { const k = ds.dataset.dsort; decSort = { k, d: decSort.k === k ? -decSort.d : 1 }; RENDER.dec(); return; }
-  const as = e.target.closest('[data-asort]'); if (as) { const k = as.dataset.asort; alrSort = { k, d: alrSort.k === k ? -alrSort.d : 1 }; RENDER.alr(); }
+  const ds = e.target.closest('[data-dsort]'); if (ds) { const k = ds.dataset.dsort; decSort = { k, d: decSort.k === k ? -decSort.d : 1 }; pg('dec').page = 0; RENDER.dec(); return; }
+  const gs = e.target.closest('[data-gsort]'); if (gs) { const k = gs.dataset.gsort; grpSort = { k, d: grpSort.k === k ? -grpSort.d : 1 }; pg('alr').page = 0; RENDER.alr(); return; }
+  const as = e.target.closest('[data-asort]'); if (as) { const k = as.dataset.asort; alrSort = { k, d: alrSort.k === k ? -alrSort.d : 1 }; pg('alr').page = 0; RENDER.alr(); }
 });
-document.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches?.('th.sortable')) e.target.click(); });
+document.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('th.sortable')) { e.preventDefault(); e.target.click(); } });
 
 /* =====================================================================
    DÉCISIONS
@@ -850,11 +899,12 @@ PG_RENDER.dec = RENDER.dec = function renderDec() {
   const R = decData();
   $('#dn').textContent = R.length === D.decisions.length ? fmt(D.decisions.length) : fmt(R.length) + ' / ' + fmt(D.decisions.length);
   const head = '<tr>' + thSort([['value', 'IP'], ['type', 'Type'], ['scenario', 'Scénario'], ['origin', 'Origine'], ['cn', 'Pays'], ['at', 'Date du ban'], ['duration', 'Durée restante']], decSort, 'dsort') + '<th></th></tr>';
-  const rows = pageSlice('dec', R).map(d => `<tr><td class="ip"><button class="row-link ip" data-ipd="${esc(d.value)}">${esc(d.value)}</button></td><td>${dtag(d)}</td><td>${esc(d.scenario)}</td><td>${esc(d.origin)}${d.ext ? ' <span class="badge sim">ext</span>' : ''}</td><td>${cc(d.cn)}</td><td>${fd(d.at)}</td><td title="${esc(d.duration)}">${fmtDur(d.duration)}</td><td class="n"><span class="row-actions"><button class="xs w" data-undec="${esc(d.id)}|${esc(d.value)}">${t('Débannir')}</button></span></td></tr>`).join('');
+  const rows = pageSlice('dec', R).map(d => `<tr><td class="ip"><button class="row-link ip" data-ipd="${esc(d.value)}" title="${esc(d.value)}">${esc(d.value)}</button></td><td>${dtag(d)}</td><td title="${esc(d.scenario)}">${hubScen(d.scenario) ? scenCell(d.scenario) : esc(d.scenario)}</td><td>${esc(d.origin)}${d.ext ? ' <span class="badge sim">ext</span>' : ''}</td><td>${cc(d.cn)}</td><td>${dt2(d.at)}</td><td title="${esc(d.duration)}">${fmtDur(d.duration)}</td><td class="n"><span class="row-actions"><button class="xs w" data-undec="${esc(d.id)}|${esc(d.value)}">${t('Débannir')}</button></span></td></tr>`).join('');
   $('#dt').innerHTML = head + (rows || `<tr class="empty-row"><td colspan="8">${t('Aucune décision')}</td></tr>`);
   $('#dtMore').innerHTML = pagerHtml('dec', R.length);
   renderFacets('dec', R, decBase); syncHashSoon();
 };
+{ const f = RENDER.dec; PG_RENDER.dec = RENDER.dec = () => keepFocus(f); }
 $('#dh').onchange = () => { pg('dec').page = 0; RENDER.dec(); };
 $('#bb').onclick = async () => {
   const ip = $('#bi').value.trim(), d = $('#bd').value.trim(), ty = $('#bt').value, r = $('#br').value.trim();
@@ -863,7 +913,7 @@ $('#bb').onclick = async () => {
   try { await postBan({ ip, duration: d, type: ty, reason: r }); toast(t('IP bannie') + ' : ' + ip); $('#bi').value = ''; load(); } catch (e) { if (!e.cancelled) fail(e); }
 };
 $('#bi').addEventListener('keydown', e => { if (e.key === 'Enter') $('#bb').click(); });
-$('#decExport').onclick = () => downloadCsv('decisions-' + stamp() + '.csv', ['IP', t('Type'), t('Scénario'), t('Origine'), t('Pays'), t('Date du ban'), t('Durée restante')], decData().map(d => [d.value, d.type, d.scenario, d.origin, cname(d.cn), d.at || '', d.duration]));
+$('#decExport').onclick = () => downloadCsv('decisions-' + stamp() + '.csv', ['IP', t('Type'), t('Scénario'), t('Origine'), t('Pays'), t('Date du ban'), t('Durée restante')], decData().map(d => [d.value, d.type, d.scenario, d.origin, d.cn ? cname(d.cn) : '', d.at || '', d.duration]));
 $('#decExportJ').onclick = () => download('decisions-' + stamp() + '.json', 'application/json', JSON.stringify(decData().map(({ ip, org, ...d }) => d), null, 1));
 
 /* =====================================================================
@@ -878,15 +928,14 @@ function scenCell(s, sim) {
 }
 const dt2 = v => { const d = new Date(v); return isNaN(d) ? '-' : `<span class="dt2"><small>${esc(d.toLocaleDateString(DTL(), { dateStyle: 'medium' }))}</small><span>${esc(d.toLocaleTimeString(DTL(), { timeStyle: 'medium' }))}</span></span>`; };
 const tgCell = a => !a.tg ? '<span class="tx-muted">-</span>' : `<span class="tg${a.tgi ? ' tg-i' : ''}" title="${esc((a.tgs || [a.tg]).join(', '))}${a.tgi ? ' · ' + t('déduit du scénario') : ''}">${esc(a.tg)}</span>${a.tgs?.length > 1 ? ` <span class="badge">+${a.tgs.length - 1}</span>` : ''}`;
-let activeIps = new Set();
-const decCell = a => !a.dec ? '<span class="tx-muted">-</span>' : activeIps.has(a.ip) ? `<button class="dec-pill on" data-xf="dec|ip=${esc(qv(a.ip))}" title="${t('Voir les décisions actives')}">${ICO.shield}<span>${t('Active')} : ${fmt(a.dec)}</span></button>` : `<span class="dec-pill">${t('Expirée')} : ${fmt(a.dec)}</span>`;
+const decCell = a => !a.dec ? '<span class="tx-muted">-</span>' : bannedBy(a) ? `<button class="dec-pill on" data-xf="dec|ip=${esc(qv(bannedBy(a)))}" title="${t('Voir les décisions actives')}">${ICO.shield}<span>${t('Active')} : ${fmt(a.dec)}</span></button>` : `<span class="dec-pill">${t('Expirée')} : ${fmt(a.dec)}</span>`;
 const ALR_COLS = [
   ['id', '#', a => `<span class="tx-muted">${esc(a.id)}</span>`, 0],
   ['at', 'Date', a => dt2(a.at), 1],
   ['scenario', 'Scénario', a => scenCell(a.scenario, a.sim), 1],
+  ['ip', 'IP / plage', a => `<button class="row-link ip" data-ipd="${esc(a.ip)}" title="${esc(a.ip)}">${esc(a.ip)}</button>`, 1],
   ['cn', 'Pays', a => cc(a.cn), 1],
   ['as', 'AS', a => `<span class="trunc" title="${esc(a.as || '')}">${esc(a.as || '-')}</span>`, 1],
-  ['ip', 'IP / plage', a => `<button class="row-link ip" data-ipd="${esc(a.ip)}">${esc(a.ip)}</button>`, 1],
   ['tg', 'Cible', tgCell, 1],
   ['uri', 'URI', a => a.uri ? `<code class="trunc" title="${esc((a.uris || [a.uri]).join('\n'))}">${esc(a.uri)}</code>${a.uris?.length > 1 ? ` <span class="badge">+${a.uris.length - 1}</span>` : ''}` : '<span class="tx-muted">-</span>', 0],
   ['ua', 'User-agent', a => `<span class="trunc" title="${esc(a.ua || '')}">${esc(a.ua || '-')}</span>`, 0],
@@ -916,19 +965,20 @@ $('#alrColsBtn').addEventListener('pointerdown', paintColPop); $('#alrColsBtn').
 document.addEventListener('click', e => { if (e.target.closest('[data-acol-reset]')) { alrCols = new Set(ALR_COLS.filter(c => c[3]).map(c => c[0])); ls.set('alrCols', JSON.stringify([...alrCols])); paintColPop(); RENDER.alr(); } });
 function paintSel() {
   const n = ALSEL.size, b = $('#alrDelSel');
-  b.classList.toggle('hide', !n); b.querySelector('span:not([data-ico])').textContent = t('Supprimer la sélection') + ` (${fmt(n)})`;
+  b.classList.toggle('hide', !n || $('#ag').checked); b.querySelector('span:not([data-ico])').textContent = t('Supprimer la sélection') + ` (${fmt(n)})`;
   const all = $('#aselAll'); if (all) { const boxes = $$('#at [data-asel]'); all.checked = boxes.length > 0 && boxes.every(x => x.checked); all.indeterminate = !all.checked && boxes.some(x => x.checked); }
 }
 $('#alrDelSel').onclick = async () => {
   const ids = [...ALSEL]; if (!ids.length) return;
   if (!await confirmDlg({ title: t('Supprimer ces alertes ?'), body: esc(t('Les alertes et leurs décisions liées sont supprimées du LAPI.')), target: [[t('Alertes'), fmt(ids.length)]], ok: t('Supprimer'), danger: true })) return;
-  let ok = 0, ko = 0; const q = ids.slice();
+  let ok = 0, ko = 0; const q = ids.slice(), btn = $('#alrDelSel'); btn.disabled = true; btn.setAttribute('aria-busy', 'true');
   await Promise.all(Array.from({ length: Math.min(4, q.length) }, async () => { while (q.length) { const id = q.shift(); try { await api('DELETE', '/api/alert/' + encodeURIComponent(id)); ok++; ALSEL.delete(id); } catch { ko++; } } }));
-  toast(fmt(ok) + ' ' + t('alerte(s) supprimée(s)') + (ko ? ` · ${fmt(ko)} ${t('échec(s)')}` : ''), ko ? 'err' : undefined); paintSel(); load();
+  toast(fmt(ok) + ' ' + t('alerte(s) supprimée(s)') + (ko ? ` · ${fmt(ko)} ${t('échec(s)')}` : ''), ko ? 'err' : undefined); btn.disabled = false; btn.removeAttribute('aria-busy'); paintSel(); load();
 };
 PG_RENDER.alr = RENDER.alr = function renderALR() {
   const L = alrData();
-  activeIps = new Set(D.decisions.map(d => d.value));
+  // Alerts deleted or filtered out leave the selection: the delete button must only act on listed rows.
+  if (ALSEL.size) { const ids = new Set(L.map(a => String(a.id))); for (const id of ALSEL) if (!ids.has(id)) ALSEL.delete(id); }
   $('#ac').textContent = fmt(L.length) + ' ' + t('alerte(s)') + (L.length !== D.alerts.length ? ' / ' + fmt(D.alerts.length) : '');
   const grp = $('#ag').checked;
   $('#alrTabN').textContent = fmt(L.length); $('#alrTabIpN').textContent = fmt(new Set(L.map(a => a.ip)).size);
@@ -937,22 +987,23 @@ PG_RENDER.alr = RENDER.alr = function renderALR() {
   renderFacets('alr', L, () => D.alerts); syncRangeChips(); syncHashSoon();
   if (grp) {
     const g = {};
-    L.forEach(a => { const x = g[a.ip] = g[a.ip] || { ip: a.ip, cn: a.cn, as: a.as, n: 0, sc: new Set(), tg: new Set(), at: a.at }; x.n++; x.sc.add(a.scenario); if (a.tg) x.tg.add(a.tg); if (Date.parse(a.at) > Date.parse(x.at)) x.at = a.at; });
-    const G = sortBy(Object.values(g), GRP_VAL, GRP_VAL[alrSort.k] ? alrSort : { k: 'n', d: -1 });
-    const head = '<tr>' + thSort([['ip', 'IP'], ['cn', 'Pays'], ['as', 'AS'], ['n', 'Alertes']], alrSort, 'asort') + `<th>${t('Scénarios')}</th><th>${t('Cibles')}</th>` + thSort([['at', 'Dernière']], alrSort, 'asort') + '<th></th></tr>';
-    const rows = pageSlice('alr', G).map(x => `<tr><td class="ip"><button class="row-link ip" data-ipd="${esc(x.ip)}">${esc(x.ip)}</button></td><td>${cc(x.cn)}</td><td>${esc(x.as)}</td><td class="n">${fmt(x.n)}</td><td>${esc([...x.sc].join(', '))}</td><td>${esc([...x.tg].slice(0, 4).join(', ') || '-')}</td><td>${fd(x.at)}</td><td class="n">${activeIps.has(x.ip) ? `<span class="dec-pill on">${t('Banni')}</span>` : `<button class="red xs w" data-qban="${esc(x.ip)}">ban</button>`}</td></tr>`).join('');
+    L.forEach(a => { const x = g[a.ip] = g[a.ip] || { ip: a.ip, rg: a.rg, cn: a.cn, as: a.as, n: 0, sc: new Set(), tg: new Set(), at: a.at }; x.n++; x.sc.add(a.scenario); if (a.tg) x.tg.add(a.tg); if (Date.parse(a.at) > Date.parse(x.at)) x.at = a.at; });
+    const G = sortBy(Object.values(g), GRP_VAL, grpSort);
+    const head = '<tr>' + thSort([['ip', 'IP'], ['cn', 'Pays'], ['as', 'AS'], ['n', 'Alertes']], grpSort, 'gsort') + `<th>${t('Scénarios')}</th><th>${t('Cibles')}</th>` + thSort([['at', 'Dernière']], grpSort, 'gsort') + '<th></th></tr>';
+    const rows = pageSlice('alr', G).map(x => `<tr><td class="ip"><button class="row-link ip" data-ipd="${esc(x.ip)}">${esc(x.ip)}</button></td><td>${cc(x.cn)}</td><td title="${esc(x.as || '')}">${esc(x.as)}</td><td class="n">${fmt(x.n)}</td><td title="${esc([...x.sc].join(', '))}">${esc([...x.sc].join(', '))}</td><td title="${esc([...x.tg].join(', '))}">${esc([...x.tg].slice(0, 4).join(', ') || '-')}</td><td>${dt2(x.at)}</td><td class="n">${bannedBy(x) ? `<span class="dec-pill on">${t('Banni')}</span>` : `<button class="red xs w" data-qban="${esc(x.ip)}">ban</button>`}</td></tr>`).join('');
     $('#at').innerHTML = head + (rows || `<tr class="empty-row"><td colspan="8">${t('Aucune alerte')}</td></tr>`);
-    $('#atMore').innerHTML = pagerHtml('alr', G.length);
+    $('#atMore').innerHTML = pagerHtml('alr', G.length); paintSel();
   } else {
     const cols = ALR_COLS.filter(c => alrCols.has(c[0]));
     const head = `<tr><th class="sel w"><input type="checkbox" id="aselAll" aria-label="${t('Tout sélectionner')}"></th>` + thSort(cols.map(c => [c[0], c[1]]), alrSort, 'asort') + `<th class="n">${t('Actions')}</th></tr>`;
     const rows = pageSlice('alr', L).map(a => `<tr data-ad="${esc(a.id)}" tabindex="0"><td class="sel w"><input type="checkbox" data-asel="${esc(a.id)}" ${ALSEL.has(String(a.id)) ? 'checked' : ''} aria-label="${t('Sélectionner')} #${esc(a.id)}"></td>${cols.map(c => `<td class="col-${c[0]}">${c[2](a)}</td>`).join('')}
-      <td class="n"><span class="row-actions">${activeIps.has(a.ip) ? '' : `<button class="xs icon-btn red w" data-qban="${esc(a.ip)}" title="${t('Bannir')}" aria-label="${t('Bannir')} ${esc(a.ip)}">${ICO.gavel}</button>`}<button class="xs icon-btn w" data-ardel="${esc(a.id)}" title="${t('Supprimer l\'alerte')}" aria-label="${t('Supprimer l\'alerte')} #${esc(a.id)}">${ICO.trash}</button></span></td></tr>`).join('');
+      <td class="n"><span class="row-actions">${bannedBy(a) ? '' : `<button class="xs icon-btn red w" data-qban="${esc(a.ip)}" title="${t('Bannir')}" aria-label="${t('Bannir')} ${esc(a.ip)}">${ICO.gavel}</button>`}<button class="xs icon-btn w" data-ardel="${esc(a.id)}" title="${t('Supprimer l\'alerte')}" aria-label="${t('Supprimer l\'alerte')} #${esc(a.id)}">${ICO.trash}</button></span></td></tr>`).join('');
     $('#at').innerHTML = head + (rows || `<tr class="empty-row"><td colspan="${cols.length + 2}">${t('Aucune alerte')}</td></tr>`);
     $('#atMore').innerHTML = pagerHtml('alr', L.length);
     paintSel();
   }
 };
+{ const f = RENDER.alr; PG_RENDER.alr = RENDER.alr = () => keepFocus(f); }
 $('#ag').onchange = () => { pg('alr').page = 0; RENDER.alr(); };
 /* Onglets « Alertes / Grouper par IP » (pilotent la case #ag, conservée comme source de vérité) */
 document.addEventListener('click', e => { const b = e.target.closest('[data-agv]'); if (!b) return; const g = b.dataset.agv === '1'; if ($('#ag').checked !== g) { $('#ag').checked = g; $('#ag').onchange(); } });
@@ -964,7 +1015,7 @@ document.addEventListener('click', e => {
   const i = c.dataset.qf.indexOf('|'), f = c.dataset.qf.slice(0, i), v = c.dataset.qf.slice(i + 1), cur = $('#aq').value.trim();
   setFilter('aq', (cur ? cur + ' AND ' : '') + f + '=' + qv(v));
 });
-$('#alrExport').onclick = () => downloadCsv('alerts-' + stamp() + '.csv', ['#', t('Date'), t('Scénario'), 'IP', t('Pays'), 'AS', t('Cible'), 'URI', 'User-agent', t('Statut HTTP'), t('Service'), t('Événements'), t('Machine'), t('Origine'), t('Déc.'), t('Simulé')], alrData().map(a => [a.id, a.at, a.scenario, a.ip, cname(a.cn), a.as, (a.tgs || [a.tg || '']).join(' | '), (a.uris || [a.uri || '']).join(' | '), a.ua || '', a.st || '', a.svc || '', a.n || 0, a.m, a.org, a.dec, a.sim ? 'yes' : 'no']));
+$('#alrExport').onclick = () => downloadCsv('alerts-' + stamp() + '.csv', ['#', t('Date'), t('Scénario'), 'IP', t('Pays'), 'AS', t('Cible'), 'URI', 'User-agent', t('Statut HTTP'), t('Service'), t('Événements'), t('Machine'), t('Origine'), t('Déc.'), t('Simulé')], alrData().map(a => [a.id, a.at, a.scenario, a.ip, a.cn ? cname(a.cn) : '', a.as, (a.tgs || [a.tg || '']).join(' | '), (a.uris || [a.uri || '']).join(' | '), a.ua || '', a.st || '', a.svc || '', a.n || 0, a.m, a.org, a.dec, a.sim ? 'yes' : 'no']));
 $('#alrExportJ').onclick = () => download('alerts-' + stamp() + '.json', 'application/json', JSON.stringify(alrData(), null, 1));
 
 /* =====================================================================
@@ -976,9 +1027,9 @@ $('#alrExportJ').onclick = () => download('alerts-' + stamp() + '.json', 'applic
 const FACETS = {
   alr: { inp: 'aq', el: '#alrFacets', defs: [
     ['ip', 'IP source', a => a.ip, 'ip'], ['as', 'AS source', a => a.as], ['country', 'Pays', a => a.cn, 'cc'],
-    ['scenario', 'Scénarios', a => a.scenario], ['target', 'Cibles', a => a.tg], ['service', 'Services', a => a.svc], ['machine', 'Machines', a => a.m], ['origin', 'Origine', a => a.org]] },
+    ['scenario', 'Scénarios', a => a.scenario, 'sc'], ['target', 'Cibles', a => a.tg], ['service', 'Services', a => a.svc], ['machine', 'Machines', a => a.m], ['origin', 'Origine', a => a.org]] },
   dec: { inp: 'df', el: '#decFacets', defs: [
-    ['type', 'Type', d => d.type, 'type'], ['origin', 'Origine', d => d.origin], ['scenario', 'Scénarios', d => d.scenario],
+    ['type', 'Type', d => d.type, 'type'], ['origin', 'Origine', d => d.origin], ['scenario', 'Scénarios', d => d.scenario, 'sc'],
     ['country', 'Pays', d => d.cn, 'cc'], ['as', 'AS source', d => d.as]] },
 };
 const FMORE = new Set();                 // facettes dépliées (« vue|champ »)
@@ -986,6 +1037,7 @@ const FACET_N = 6, FACET_MAX = 25;
 function facetLabel(kind, v) {
   if (kind === 'cc') return `${flagImg(v)}<span>${esc(cname(v))}</span>`;
   if (kind === 'ip') return `<span class="ip">${esc(v)}</span>`;
+  if (kind === 'sc') return `<span>${esc(String(v).replace(/^crowdsecurity\//, ''))}</span>`;   // full name in the tooltip
   if (kind === 'type') return `<span class="badge ${esc(String(v).toLowerCase())}">${esc(v)}</span>`;
   return `<span>${esc(v)}</span>`;
 }
@@ -1038,7 +1090,7 @@ if (innerWidth < 1181) $$('details.facets').forEach(d => { d.open = false; });
    ===================================================================== */
 const bool = v => v === true || v === 1 || v === '1' || v === 'true';
 const hasOpt = (sel, v) => [...$(sel).options].some(o => o.value === String(v));
-const rgLabel = h => ({ 1: '1 h', 6: '6 h', 24: '24 h', 48: '48 h', 168: t('7 j'), 720: t('30 j') }[h] || h + ' h');
+const rgLabel = h => ({ 0: t('Tout'), 1: '1 h', 6: '6 h', 24: '24 h', 48: '48 h', 168: t('7 j'), 720: t('30 j') }[h] || h + ' h');
 const SVIEW = {
   alr: {
     keys: { g: 'groupByIp', r: 'range' },
@@ -1094,10 +1146,12 @@ function viewParams(v) {
 }
 function hashFor(v) { const p = viewParams(v); return '#' + v + (p ? '?' + p : ''); }
 let started = false, hashT;
+let histTab = null;                     // view of the current history entry: opening another view adds one, filters only update it
 function syncHash() {
   if (!started) return;
-  const h = hashFor(tab);
-  if (location.hash !== h) { try { history.replaceState(null, '', h); } catch {} }
+  const h = hashFor(tab), push = histTab !== null && histTab !== tab;
+  histTab = tab;
+  if (location.hash !== h) { try { history[push ? 'pushState' : 'replaceState'](null, '', h); } catch {} }
   svRenderBtn(tab);
 }
 const syncHashSoon = () => { clearTimeout(hashT); hashT = setTimeout(syncHash, 120); };
@@ -1110,7 +1164,9 @@ function parseHash(h = location.hash) {
 }
 function applyHash(startup) {
   const H = parseHash(); if (!H) return false;
+  histTab = H.v;                                               // the browser already moved to this entry
   if (H.explicit) { SV.fromUrl.add(H.v); SVIEW[H.v].set(H.q, H.opts); }
+  else if (!startup && tab !== H.v && SVIEW[H.v]) SVIEW[H.v].set('', {});        // Back to an entry without a filter
   if (startup || tab !== H.v) go(H.v); else syncHash();
   return true;
 }
@@ -1147,6 +1203,7 @@ function svRenderBtn(v) {
   }
   const L = SV.list[v], cur = svMatch(v);
   box.querySelector('.sv-btn>span').textContent = t('Vues enregistrées');
+  box.querySelector('.sv-pop').setAttribute('aria-label', t('Vues enregistrées'));
   box.querySelector('.sv-cur').textContent = cur || '';
   box.querySelector('.tab-count').textContent = L?.length ? fmt(L.length) : '';
 }
@@ -1247,7 +1304,7 @@ document.addEventListener('click', e => {
 $('#gsForm').onsubmit = e => {
   e.preventDefault();
   const v = $('#gs').value.trim(); if (!v) return;
-  if (/^[0-9a-f.:]+(\/\d{1,3})?$/i.test(v) && /[.:]/.test(v) && /\d/.test(v)) ipDlg(v);
+  if (/^((\d{1,3}\.){3}\d{1,3}|(?=.*:.*:)[0-9a-f:.]+)(\/\d{1,3})?$/i.test(v)) ipDlg(v);   // whole IP; a partial one filters the alerts
   else crossFilter('alr', v);
   $('#gs').value = ''; $('#gs').blur();
 };
@@ -1283,6 +1340,10 @@ async function loadWorld() {
   }
   throw last || new Error('world-atlas');
 }
+/* Atlas names that Intl.DisplayNames does not know, and withdrawn ISO codes it can return for a current name. */
+const ATLAS_CC = { 'W. Sahara': 'EH', 'United States of America': 'US', 'Dem. Rep. Congo': 'CD', 'Dominican Rep.': 'DO', 'Falkland Is.': 'FK', 'Fr. S. Antarctic Lands': 'TF', 'Central African Rep.': 'CF', Congo: 'CG', 'Eq. Guinea': 'GQ', Palestine: 'PS', Myanmar: 'MM', Turkey: 'TR', 'Solomon Is.': 'SB', 'Bosnia and Herz.': 'BA', Macedonia: 'MK', 'Trinidad and Tobago': 'TT', 'S. Sudan': 'SS' };
+const OLD_CC = { SU: 'RU', UK: 'GB', FX: 'FR', DD: 'DE', DY: 'BJ', HV: 'BF', YU: 'RS', CS: 'RS', TP: 'TL', BU: 'MM', RH: 'ZW', VD: 'VN', YD: 'YE', ZR: 'CD', NH: 'VU' };
+const atlasCc = f => { const n = f.properties?.name || '', c = ATLAS_CC[n] || ccOf(n); return OLD_CC[c] || c; };
 function serverPos(cfg) {
   const s = cfg?.map?.server;
   return s && Number.isFinite(+s.lat) && Number.isFinite(+s.lon) && s.lat != null && s.lon != null ? { lat: +s.lat, lon: +s.lon, name: s.name || t('Serveur'), ip: s.ip || '' } : null;
@@ -1342,8 +1403,15 @@ function mapColorize() {
   const el = $('#lgSteps');
   if (el) el.innerHTML = steps.map(s => `<span class="step"><i style="background:${s.c}"></i><small>${s.from === s.to || s.to < s.from ? fmt(s.from) : fmt(s.from) + '–' + fmt(s.to)}</small></span>`).join('');
 }
+/** The map only has the alerts of the global period: a longer map period (button, link, last visit) extends it. */
+function mapSyncRange() {
+  const g = +$('#rg').value, w = +$('#mapRange').value; if (!g || w <= g) return;
+  $('#rg').value = String(Math.min(...[...$('#rg').options].map(o => +o.value).filter(v => v >= w)));
+  $('#rg').dispatchEvent(new Event('change'));
+}
 async function renderMap() {
   if (tab !== 'map') return;
+  mapSyncRange();
   dirty.delete('map');
   const seq = ++mapSeq, el = $('#lm');
   if (!MAP.svg) el.innerHTML = `<div class="map-hint">${t('Chargement de la carte…')}</div>`;
@@ -1363,17 +1431,17 @@ async function renderMap() {
       MAP.gA = MAP.svg.append('g').attr('class', 'arcs'); MAP.gP = MAP.svg.append('g').attr('class', 'pulses'); MAP.gS = MAP.svg.append('g').attr('class', 'srv');
     }
     const A = mapAlerts();
-    // Choroplèthe : nombre d'alertes par pays, rattaché au polygone qui contient un point géolocalisé de ce pays.
+    // Choropleth: alerts per country. Polygons are matched by country, not by point: a coastal point often falls in the sea or in a neighbour at this scale.
+    if (!MAP.ccFeat.size) world.forEach((f, i) => { const c = atlasCc(f); if (c) MAP.ccFeat.set(c, i); });
     MAP.counts = new Map(); MAP.featCount = new Array(world.length).fill(0); MAP.featCc = new Array(world.length).fill(null);
     for (const a of A) {
       const c = ccOf(a.cn); if (!c) continue;
       MAP.counts.set(c, (MAP.counts.get(c) || 0) + 1);
-      if (!MAP.ccFeat.has(c) && hasGeo(a)) MAP.ccFeat.set(c, world.findIndex(f => d3.geoContains(f, [+a.lon, +a.lat])));
     }
     for (const [c, n] of MAP.counts) { const i = MAP.ccFeat.get(c); if (i != null && i >= 0) { MAP.featCount[i] += n; MAP.featCc[i] = c; } }
     mapColorize();
     // Arcs : un arc par alerte, affiché au moment de l'alerte sur la barre de temps (voir TL plus bas).
-    MAP.gS.selectAll('*').remove();
+    MAP.gS.selectAll('*').remove(); el.querySelector('.map-hint')?.remove();
     const srv = serverPos(cfg);
     MAP.srcs = aggregateByIp(A).filter(hasGeo);
     MAP.srcIdx = new Map(MAP.srcs.map((s, k) => [s.ip, k]));
@@ -1384,7 +1452,7 @@ async function renderMap() {
       const halo = MAP.gS.append('circle').attr('class', 'srv-halo').attr('cx', sp[0]).attr('cy', sp[1]).attr('r', 10);
       if (!RM) halo.append('animate').attr('attributeName', 'r').attr('values', '8;16;8').attr('dur', '2.4s').attr('repeatCount', 'indefinite');
       MAP.gS.append('circle').attr('class', 'srv-core').attr('cx', sp[0]).attr('cy', sp[1]).attr('r', 4.5).append('title').text(t('Serveur'));
-    } else el.querySelector('.map-hint') || el.insertAdjacentHTML('beforeend', `<div class="map-hint">${t('Position du serveur indisponible (accès Internet requis).')}</div>`);
+    } else el.insertAdjacentHTML('beforeend', `<div class="map-hint">${t('Position du serveur indisponible (accès Internet requis).')}</div>`);
     $('#mapCatLeg').innerHTML = Object.entries(COL).map(([k, c]) => `<span><i style="background:${c}"></i>${esc(k)}</span>`).join('');
     $('#lg').innerHTML = `<span><b class="srv"></b>${t('Serveur')}</span>`
       + `<span class="scale">${t('Volume d\'attaques')} (${t('alertes')}) : <span id="lgSteps" class="steps"></span></span><span class="ml-auto">${t('Un arc apparaît à l\'heure de chaque alerte (barre de temps).')} · ${t('Cliquer sur un arc pour l\'épingler.')}</span>`;
@@ -1429,7 +1497,7 @@ function renderMapTable() {
   R.sort((a, b) => b.n - a.n || Date.parse(b.at) - Date.parse(a.at));
   $('#mapCnt').textContent = fmt(R.length) + ' IP';
   $('#mapCf').innerHTML = MAP.cf ? `<button class="chip" data-mapcf title="${t('Effacer le filtre')}">${t('Pays filtré')} : ${flagImg(MAP.cf)} <b>${esc(cname(MAP.cf))}</b> ✕</button>` : '';
-  const rows = pageSlice('map', R).map(x => `<tr><td class="ip"><button class="row-link ip" data-ipd="${esc(x.ip)}">${esc(x.ip)}</button></td><td>${cc(x.cn)}</td><td>${esc(x.as || '-')}</td><td>${esc(x.top)}</td><td><span class="cc"><span style="width:8px;height:8px;border-radius:50%;background:${COL[x.cat]}"></span>${esc(x.cat)}</span></td><td class="n">${fmt(x.n)}</td><td>${fd(x.at)}</td>
+  const rows = pageSlice('map', R).map(x => `<tr><td class="ip"><button class="row-link ip" data-ipd="${esc(x.ip)}">${esc(x.ip)}</button></td><td>${cc(x.cn)}</td><td title="${esc(x.as || '')}">${esc(x.as || '-')}</td><td title="${esc(x.top)}">${esc(x.top)}</td><td><span class="cc"><span style="width:8px;height:8px;border-radius:50%;background:${COL[x.cat]}"></span>${esc(x.cat)}</span></td><td class="n">${fmt(x.n)}</td><td>${fd(x.at)}</td>
     <td class="n"><span class="row-actions"><button class="xs" data-ipd="${esc(x.ip)}">${t('Inspecter')}</button>${x.banned ? `<button class="xs w" data-unip="${esc(x.ip)}">${t('Débannir')}</button>` : `<button class="xs red w" data-qban="${esc(x.ip)}">ban</button>`}</span></td></tr>`).join('');
   $('#mapT').innerHTML = `<tr><th>IP</th><th>${t('Pays')}</th><th>AS</th><th>${t('Scénario')}</th><th>${t('Catégorie')}</th><th class="n">${t('Alertes')}</th><th>${t('Dernière vue')}</th><th></th></tr>` + (rows || `<tr class="empty-row"><td colspan="8">${t('Aucune alerte')}</td></tr>`);
   $('#mapPg').innerHTML = pagerHtml('map', R.length);
@@ -1513,11 +1581,15 @@ function tlHist() {
   svg.innerHTML = `<defs><linearGradient id="tlGm" class="tl-gm" x1="0" y1="0" x2="0" y2="1"><stop offset="0"/><stop offset="1"/></linearGradient><linearGradient id="tlGa" class="tl-ga" x1="0" y1="0" x2="0" y2="1"><stop offset="0"/><stop offset="1"/></linearGradient><clipPath id="tlClip"><rect id="tlClipR" x="0" y="0" width="0" height="40"/></clipPath></defs>
     <path class="tl-area" fill="url(#tlGm)" d="${area}"/><path class="tl-line" d="${line}"/>
     <g clip-path="url(#tlClip)" class="tl-played"><path class="tl-area" fill="url(#tlGa)" d="${area}"/><path class="tl-line" d="${line}"/></g>`;
-  // Graduations : 5 repères ; heure seule si la période tient dans une journée.
-  const short = span <= 26 * 36e5;
-  $('#tlTicks').innerHTML = [0, .25, .5, .75, 1].map(f => { const d = new Date(TL.t0 + f * span); return `<span style="left:${f * 100}%">${esc(short ? d.toLocaleTimeString(DTL(), { hour: '2-digit', minute: '2-digit' }) : dtEdge(d))}</span>`; }).join('');
+  tlTicks();
   TL.bin = -1;
 }
+/** Graduations : 5 repères (3 si la barre est étroite) ; heure seule si la période tient dans une journée. */
+function tlTicks() {
+  const span = TL.t1 - TL.t0 || 1, short = span <= 26 * 36e5, w = $('#tlTicks').clientWidth || 900;
+  $('#tlTicks').innerHTML = (w >= (short ? 260 : 560) ? [0, .25, .5, .75, 1] : [0, .5, 1]).map(f => { const d = new Date(TL.t0 + f * span); return `<span style="left:${f * 100}%">${esc(short ? d.toLocaleTimeString(DTL(), { hour: '2-digit', minute: '2-digit' }) : dtEdge(d))}</span>`; }).join('');
+}
+let viewRz; addEventListener('resize', () => { clearTimeout(viewRz); viewRz = setTimeout(() => { if (tab === 'map' && TL.built) tlTicks(); else if (tab === 'hs') hsDraw(); }, 150); });
 function tlPulse(x, y, color, cls, delay) {
   if (RM || !MAP.gP || TL.pulses > 40 || document.hidden || MAP.mode === 'volume') return;
   const c = document.createElementNS(SVGNS, 'circle');
@@ -1570,7 +1642,7 @@ function tlDraw(fresh) {
   }
   // Curseur, libellé, histogramme joué.
   const span = TL.t1 - TL.t0 || 1, pos = $('#tlPos');
-  if (pos && document.activeElement !== pos) pos.value = String(Math.round((TL.cur - TL.t0) / span * 1000));
+  if (pos && !TL.drag) pos.value = String(Math.round((TL.cur - TL.t0) / span * 1000));
   const fr = Math.min(1, Math.max(0, (TL.cur - TL.t0) / span));
   if (Math.abs(fr - TL.bin) > .0005) { TL.bin = fr; $('#mapTl').style.setProperty('--p', fr.toFixed(4)); $('#tlClipR')?.setAttribute('width', (fr * 1000).toFixed(1)); }
   const lbl = $('#tlTime');
@@ -1588,7 +1660,7 @@ function tlPanels(hi) {
     if (a.ip) { const x = ips.get(a.ip) || { n: 0, cn: a.cn }; x.n++; ips.set(a.ip, x); }
     const c = ccOf(a.cn); if (c) cn.set(c, (cn.get(c) || 0) + 1);
   }
-  $('#msA').textContent = fmt(n); $('#msI').textContent = fmt(ips.size); $('#msS').textContent = fmt(sc.size); $('#msC').textContent = fmt(cn.size);
+  $('#msA').textContent = fmt(n); $('#msI').textContent = fmt(ips.size); $('#msS').textContent = fmt(sc.size); $('#msC').textContent = fmt(cn.size); $('#msC').nextElementSibling.textContent = T('Pays', 'Countries');
   const top = (m, k = 5) => [...m.entries()].sort((a, b) => (b[1].n ?? b[1]) - (a[1].n ?? a[1])).slice(0, k);
   const empty = s => `<div class="cmap-empty">${t(s)}</div>`;
   $('#mpSc').innerHTML = top(sc).map(([s, v]) => `<button class="cmap-row" data-mapq="${esc(s)}" title="${esc(s)}"><span class="act-dot" style="background:${COL[cat(s)]}"></span><span class="cmap-rl">${esc(String(s).split('/').pop())}</span><b>${fmt(v)}</b></button>`).join('') || empty('Aucun scénario détecté pour l\'instant');
@@ -1616,6 +1688,8 @@ function setMapMode(m) {
   if (MAP.mode === 'volume') drawVolume(); else MAP.gV?.selectAll('*').remove();
 }
 function syncMapChips() {
+  const all = $('[data-mrg="0"]'), g = $('#rg').value;
+  all.textContent = t('Tout') + (g !== '0' ? ' · ' + $('#rg').selectedOptions[0].textContent : ''); all.title = t('Toute la période choisie en haut de la page');
   $$('[data-mrg]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.mrg === $('#mapRange').value)));
   $$('[data-spd]').forEach(b => b.setAttribute('aria-pressed', String(+b.dataset.spd === TL.spd)));
 }
@@ -1623,11 +1697,19 @@ document.addEventListener('click', e => {
   const m = e.target.closest('[data-mmode]'); if (m) { setMapMode(m.dataset.mmode); return; }
   const r = e.target.closest('[data-mrg]'); if (r) { $('#mapRange').value = r.dataset.mrg; ls.set('mapRange', r.dataset.mrg); syncMapChips(); renderMap(); syncHashSoon(); return; }
   const s = e.target.closest('[data-spd]'); if (s) { TL.spd = +s.dataset.spd; ls.set('tlSpd', s.dataset.spd); syncMapChips(); return; }
-  const q = e.target.closest('[data-mapq]'); if (q) { $('#mq').value = q.dataset.mapq; pg('map').page = 0; renderMapTable(); $('#mapT').scrollIntoView({ behavior: RM ? 'auto' : 'smooth', block: 'start' }); return; }
+  const q = e.target.closest('[data-mapq]'); if (q) { if (document.fullscreenElement) document.exitFullscreen(); $('#mq').value = q.dataset.mapq; pg('map').page = 0; renderMapTable(); $('#mapT').scrollIntoView({ behavior: RM ? 'auto' : 'smooth', block: 'start' }); return; }
   const c = e.target.closest('[data-mapcc]'); if (c) { MAP.cf = MAP.cf === c.dataset.mapcc ? '' : c.dataset.mapcc; pg('map').page = 0; renderMapTable(); }
 });
 $('#mapFull').onclick = () => { if (document.fullscreenElement) document.exitFullscreen?.(); else $('#mapCard').requestFullscreen?.().catch(() => {}); };
-$('#mapShare').onclick = () => { syncHash?.(); copyText(location.href); };
+$('#mapShare').onclick = () => {
+  syncHash();
+  // The hash leaves out « Tout »: name the period, otherwise the recipient gets the last one used in their own browser.
+  let u = location.href;
+  if (!/[?&]p=/.test(location.hash)) u += (location.hash.includes('?') ? '&' : '?') + 'p=' + (hasOpt('#mapRange', $('#rg').value) ? $('#rg').value : '0');
+  copyText(u);
+};
+// Only descendants of the fullscreen element are painted: dialogs, toasts and tooltips follow the map.
+document.addEventListener('fullscreenchange', () => { const host = document.fullscreenElement === $('#mapCard') ? $('#mapCard') : document.body; host.append($('#md'), $('#toasts'), tip); });
 /** Remplit les pays selon MAP.featNow sans recalculer l'échelle (couleurs stables pendant la relecture). */
 function mapColorizeFill() {
   if (!MAP.gC || !MAP.scale) return;
@@ -1646,6 +1728,7 @@ function tlUi() {
 }
 function tlTick(now) {
   if (!TL.playing) return;
+  if (tab !== 'map') { tlPause(); return; }              // page left: the replay waits where it was
   const dt = TL.last ? Math.min(now - TL.last, 100) : 16; TL.last = now;
   TL.cur += (TL.t1 - TL.t0) * dt / (30000 / (TL.spd || 1));
   if (TL.cur >= TL.t1) { tlSetLive(true); return; }
@@ -1672,7 +1755,9 @@ $('#tlPos').addEventListener('input', e => {
   if (v >= 1000) { tlSetLive(true); return; }
   TL.live = false; TL.cur = TL.t0 + (TL.t1 - TL.t0) * v / 1000; tlUi(); tlDraw(false);
 });
-$('#tlPos').addEventListener('change', () => $('#tlPos').blur());
+// While the thumb is dragged the slider keeps its own value; no blur, so the arrow keys can be pressed several times.
+$('#tlPos').addEventListener('pointerdown', () => { TL.drag = true; });
+for (const ev of ['pointerup', 'pointercancel']) addEventListener(ev, () => { TL.drag = false; });
 TL.spd = [0.5, 1, 2, 4].includes(+ls.get('tlSpd', '1')) ? +ls.get('tlSpd', '1') : 1;
 setMapMode(MAP.mode); syncMapChips();
 TL.trail = TL_TRAILS[ls.get('tlTrail', 'm')] ? ls.get('tlTrail', 'm') : 'm';
@@ -1702,7 +1787,7 @@ setInterval(() => {
 LOADERS.al = { ttl: 30000, fetch: () => api('GET', '/api/allowlists'), skeleton() { $('#alc').innerHTML = `<div class="c empty">${t('Chargement…')}</div>`; }, render() {
   const AL = this.data, sv = $('#als').value;
   $('#als').innerHTML = AL.lists.map(l => `<option>${esc(l.name)}</option>`).join('') || '<option>home-ddns</option>';
-  if (sv) $('#als').value = sv;
+  if (AL.lists.some(l => l.name === sv)) $('#als').value = sv;
   $('#alc').innerHTML = (AL.docker ? '' : `<div class="alert-warn">${t('Socket Docker introuvable : lecture seule (voir docker-compose.yml).')}</div>`) + AL.lists.map(l => `<div class="c"><h3 class="al-h">${esc(l.name)} <span class="tx-muted" style="font-weight:400">${esc(l.description)}</span> <span class="badge ok">${l.items.length}</span><button class="red xs w ml-auto" data-aldel="${esc(l.name)}" data-n="${l.items.length}">${ICO.trash} ${t('Supprimer la liste')}</button></h3>
     <div class="tw"><table><tr><th>${t('Valeur')}</th><th>${t('Description')}</th><th>${t('Expire')}</th><th>${t('Ajouté')}</th><th></th></tr>${l.items.map(i => `<tr><td><code>${esc(i.value)}</code></td><td>${esc(i.description || '-')}</td><td>${i.expiration && !String(i.expiration).startsWith('0001') ? fd(i.expiration) : t('Jamais')}</td><td>${fd(i.created_at)}</td><td class="n"><button class="red xs w" data-alrm="${esc(l.name)}|${esc(i.value)}">${t('Retirer')}</button></td></tr>`).join('') || `<tr class="empty-row"><td colspan="5">${t('Aucune donnée')}</td></tr>`}</table></div></div>`).join('');
   $('#ddt').innerHTML = `<tr><th>${t('Domaine')}</th><th>${t('Liste')}</th><th>${t('IPs actuelles')}</th><th>${t('Dernière vérif.')}</th><th>${t('État')}</th><th></th></tr>` + (AL.ddns.map(e => `<tr><td>${esc(e.domain)}</td><td>${esc(e.list)}</td><td class="ip">${esc((e.ips || []).join(', '))}</td><td>${fd(e.checked)}</td><td>${okBadge(tr(e.error))}</td><td class="n"><button class="red xs w" data-ddel="${esc(e.list)}|${esc(e.domain)}">${t('Supprimer')}</button></td></tr>`).join('') || `<tr class="empty-row"><td colspan="6">${t('Aucune donnée')}</td></tr>`);
@@ -1734,7 +1819,9 @@ document.addEventListener('click', async e => {
 /* =====================================================================
    MÉTRIQUES (cache client + squelette immédiat)
    ===================================================================== */
-LOADERS.mt = { ttl: 15000, fetch: () => api('GET', '/api/metrics?hours=' + $('#rg').value),
+LOADERS.mt = { ttl: 15000,
+  // Period changed while the request was running: ask again, the answer would be for the previous one.
+  async fetch() { let h, d; do { h = $('#rg').value; d = await api('GET', '/api/metrics?hours=' + h); } while (h !== $('#rg').value); return d; },
   skeleton() { $('#mtc').innerHTML = `<div class="grid k">${'<div class="c stat sk"><div class="sk-line"></div><div class="sk-line lg"></div></div>'.repeat(6)}</div><div class="c"><div class="sk-line" style="width:40%"></div><div class="sk-line lg" style="width:100%;height:120px"></div></div>`; },
   render() {
     const MT = this.data, sv = $('#mts').value;
@@ -1752,13 +1839,14 @@ function renderMT() {
   const byN = {}; for (const r of rows) (byN[r.n] ??= []).push(r);
   const by = (n, ks) => { const m = {}; (byN[n] || []).forEach(r => { const k = ks.map(q => (q === 'src' ? r.src : (r.l[q] || ''))).join('\u0001'); m[k] = (m[k] || 0) + r.v; }); return Object.entries(m).map(([k, v]) => [...k.split('\u0001'), v]); };
   const sum = n => (byN[n] || []).reduce((a, r) => a + r.v, 0), ix = (n, ks) => Object.fromEntries(by(n, ks).map(a => [a.slice(0, -1).join('|'), a[a.length - 1]]));
-  const cell = c => `<td${typeof c === 'number' ? ' class="n"' : ''}>${typeof c === 'number' ? fmt(c) : esc(c)}</td>`;
+  const num = c => (Number.isFinite(c) && !Number.isInteger(c) ? c.toLocaleString(LOC(), { maximumFractionDigits: 1 }) : fmt(c));
+  const cell = c => `<td${typeof c === 'number' ? ' class="n"' : ''}>${typeof c === 'number' ? num(c) : esc(c)}</td>`;
   /* Tableau : en vue combinée, les lignes sont regroupées par serveur (chacun garde ses lignes, au lieu d'un
      top 20 global où le serveur le plus bavard masquait les autres). 10 lignes par serveur, « Tout afficher » pour le reste. */
   const tb = (title, hd, r) => {
     const empty = `<tr class="empty-row"><td colspan="${hd.length}">${t('Aucune donnée')}</td></tr>`;
     const numCol = i => r.length > 0 && r.every(x => typeof x[i] === 'number');      // colonne de chiffres -> en-tête aligné à droite comme les valeurs
-    const head = `<tr>${hd.map((h, i) => `<th${numCol(i) ? ' class="n"' : ''}>${t(h)}</th>`).join('')}</tr>`;
+    const head = `<tr>${hd.map((h, i) => `<th${numCol(i) ? ' class="n"' : ''}>${t(h).replace(/\((µs|ms)\)/, '<span style="text-transform:none">($1)</span>')}</th>`).join('')}</tr>`;
     if (sel || hd[0] !== 'Source') {
       const key = title + '|' + (sel || '*'), all = MTX.has(key), more = r.length - 20;
       return `<div class="c"><h3>${t(title)}</h3><div class="tw"><table>${head}${(all ? r : r.slice(0, 20)).map(x => `<tr>${x.map(cell).join('')}</tr>`).join('') || empty}</table></div>${more > 0 ? `<button class="xs mt-more" data-mtx="${esc(key)}">${all ? t('Réduire') : t('Tout afficher') + ` (+${fmt(more)})`}</button>` : ''}</div>`;
@@ -1783,7 +1871,7 @@ function renderMT() {
     ['Requêtes AppSec', sum('cs_appsec_reqs_total'), `${fmt(sum('cs_appsec_block_total'))} ${t('bloquées')}`, 'gavel', 'red'],
     ['Hits whitelist', sum('cs_node_wl_hits_total'), `${fmt(sum('cs_node_wl_hits_ok_total'))} ${t('mis en liste blanche')}`, 'check', 'green'],
     ['Lignes de logs lues', read, `${fmt(ko)} ${t('non parsées')}`, 'activity', 'amber'],
-    ['Parsées avec succès', (ok + ko ? ok / (ok + ko) * 100 : 0).toFixed(1) + ' %', ptC ? `${t('moyenne')} ${(ptS / ptC * 1000).toFixed(2)} ms` : '', 'check', 'green'],
+    ['Parsées avec succès', ok + ko ? (ok / (ok + ko) * 100).toFixed(1) + ' %' : '-', ptC ? `${t('moyenne')} ${(ptS / ptC * 1000).toFixed(2)} ms` : '', 'check', 'green'],
     ['Décisions actives', sum('cs_active_decisions'), '', 'gavel', 'red'],
     ['Alertes', sum('cs_alerts'), '', 'alerts', 'amber'],
   ];
@@ -1823,11 +1911,13 @@ function renderMT() {
   const la = Object.keys(lc).map(k => { const p = k.split('|'); return [p[0], p[1], p[2], lc[k], (lsum[k] || 0) / lc[k] * 1000]; }).sort((x, y) => y[3] - x[3]);
   const tsum = ix('cs_parsing_time_seconds_sum', ['src', 'source', 'type']), tc = ix('cs_parsing_time_seconds_count', ['src', 'source', 'type']);
   const pt = Object.keys(tc).map(k => { const p = k.split('|'); return [p[0], p[1], tc[k], (tsum[k] || 0) / tc[k] * 1e6]; }).sort((x, y) => y[2] - x[2]);
-  const W = MT.win || {}, rgl = $('#rg').selectedOptions[0]?.textContent || '';
+  const W = MT.win || {}, rgl = [...$('#rg').options].find(o => +o.value === W.hours)?.textContent || '';
+  const mins = Math.max(1, Math.round((Date.now() - W.since) / 6e4)), cov = mins < 90 ? mins + ' min' : mins < 2880 ? Math.round(mins / 60) + ' h' : Math.round(mins / 1440) + ' ' + t('jours');
+  const young = W.partial ? `<div class="alert-warn"><b>${t('Historique des compteurs')} : ${cov} / ${esc(rgl)}.</b> ${t('Les compteurs ci-dessous partent de zéro au premier relevé de l\'interface et se remplissent avec le temps. Pour le cumul depuis le démarrage de CrowdSec, choisis la période « Tout ».')}</div>` : '';
   const winTxt = !W.hours ? t('Les compteurs Prometheus sont cumulés depuis le démarrage de CrowdSec ; les jauges montrent l\'état actuel.')
     : W.none ? `${t('Période choisie')} : ${esc(rgl)}. ${t('L\'historique des compteurs commence : un premier instantané est pris quelques secondes après le démarrage de l\'interface, puis toutes les 5 minutes. En attendant, les valeurs sont cumulées depuis le démarrage de CrowdSec.')}`
-    : `${t('Compteurs sur la période choisie')} (<b>${esc(rgl)}</b>) : ${t('depuis le')} ${esc(new Date(W.since).toLocaleString(DTL(), { dateStyle: 'short', timeStyle: 'short' }))}.${W.partial ? ` <span class="tx-warn">${t('Historique plus court que la période : valeurs depuis le premier instantané enregistré.')}</span>` : ''} ${t('Les jauges (décisions actives, scénarios en cours) montrent l\'état actuel.')}`;
-  $('#mtc').innerHTML = `<div class="c mt-info"><span class="kpi-icon blue">${ICO.metrics}</span><div class="mt-it"><p>${winTxt}</p><div class="mt-vers">${ver}</div></div>${started ? `<div class="mt-pill"><small>${t('Démarré')}</small><b class="mono">${esc(started.toLocaleString(DTL(), { dateStyle: 'short', timeStyle: 'short' }))}</b></div>` : ''}</div>
+    : `${t('Compteurs sur la période choisie')} (<b>${esc(rgl)}</b>) : ${t('depuis le')} ${esc(new Date(W.since).toLocaleString(DTL(), { dateStyle: 'short', timeStyle: 'short' }))}. ${t('Les jauges (décisions actives, scénarios en cours) montrent l\'état actuel.')}`;
+  $('#mtc').innerHTML = `<div class="c mt-info"><span class="kpi-icon blue">${ICO.metrics}</span><div class="mt-it"><p>${winTxt}</p><div class="mt-vers">${ver}</div></div>${started ? `<div class="mt-pill"><small>${t('Démarré')}</small><b class="mono">${esc(started.toLocaleString(DTL(), { dateStyle: 'short', timeStyle: 'short' }))}</b></div>` : ''}</div>${young}
     <div class="grid mt-kpis">${kp.map(([l, v, sub, ic, cl]) => `<div class="c kpi"><div class="kpi-icon ${cl}">${ICO[ic] || ''}</div><div><div class="kpi-label">${t(l)}</div><div class="kpi-value">${typeof v === 'number' ? fmt(v) : v}</div>${sub ? `<div class="kpi-sub">${sub}</div>` : ''}</div></div>`).join('')}</div>
     <div class="mt-two">
       <div class="c"><h3>${ICO.shield} ${t('Composants de remédiation')}</h3><p class="help">${t('Appels des bouncers au LAPI, regroupés par nom, avec le mode de l\'API des décisions et les routes appelées.')}</p><div class="mt-cards">${bCards}</div><p class="alert-info mt-note">${t('Ce sont des compteurs de l\'API LAPI. Le trafic réellement bloqué par chaque bouncer est dans Security Engines → Efficacité des bouncers.')}</p></div>
@@ -1851,7 +1941,7 @@ function stackChart(el, cols, { H = 240, aria = '', unit = 'alertes' } = {}) {
   const cats = Object.keys(COL), N = cols.length;
   const stacks = cols.map(c => cats.map(k => c.v[k] || 0)), sums = stacks.map(s => s.reduce((a, b) => a + b, 0));
   if (!sums.some(Boolean)) { el.innerHTML = `<div class="empty act-empty">${t('Aucune donnée')}</div>`; return; }
-  const raw = Math.max(1, ...sums), p10 = 10 ** Math.floor(Math.log10(raw)), top = Math.ceil(raw / (p10 / 2)) * (p10 / 2);
+  const raw = Math.max(1, ...sums), p10 = 10 ** Math.floor(Math.log10(raw)), top = Math.ceil(Math.ceil(raw / (p10 / 2)) * (p10 / 2) / 2) * 2;   // even: the middle mark is a whole number
   const W = Math.max(320, Math.round(el.clientWidth || 900)), L = 52, R = 12, T = 14, Bm = 28, cw = (W - L - R) / N, bw = Math.max(2, Math.min(cw * (N > 60 ? .8 : .72), 90));
   const y = v => T + (H - T - Bm) * (1 - v / top), every = Math.max(1, Math.ceil(N / Math.floor((W - L) / 72)));
   const gid = 'scg' + (++STACK_N) + '_';
@@ -1888,22 +1978,29 @@ function aggDays(DH, ks) {
   }
   return o;
 }
+let HS_COLS = null;
+const hsDraw = () => { if (HS_COLS) stackChart($('#hsChart'), HS_COLS, { aria: t('Activité') }); };
 function renderHS() {
   const DH = LOADERS.hs.data?.days || {};
   const N = +$('#hr').value, now = Date.now(), keys = (n, off = 0) => [...Array(n)].map((_, i) => dayKey(now - (off + n - 1 - i) * 864e5));
   const cur = keys(N), prev = keys(N, N);
   const C = aggDays(DH, cur), P = aggDays(DH, prev), Ln = o => Object.keys(o).length;
-  const pc = (a, b) => (b ? `<span class="delta ${a > b ? 'up' : 'down'}">${a > b ? '▲' : '▼'} ${Math.abs((a - b) / b * 100).toFixed(0)} %</span>` : a ? `<span class="delta up">▲ ${t('nouveau')}</span>` : '');
-  const kp = [['Alertes', C.n, P.n], ['IPs uniques', Ln(C.ips), Ln(P.ips)], ['Pays', Ln(C.cn), Ln(P.cn)], ['Scénarios', Ln(C.sc), Ln(P.sc)]];
+  const first = Object.keys(DH).sort()[0];
+  // A comparison only means something if the whole previous period was collected.
+  const covered = ks => !!first && first <= ks[0], short = `<span>${t('Historique trop court pour comparer')}</span>`;
+  const pc = (a, b) => (a === b ? '<span class="delta">=</span>' : !b ? `<span class="delta up">▲ ${t('nouveau')}</span>`
+    : `<span class="delta ${a > b ? 'up' : 'down'}">${a > b ? '▲' : '▼'} ${a >= b * 10 ? '× ' + fmt(a / b) : Math.abs((a - b) / b * 100).toFixed(0) + ' %'}</span>`);
+  const kp = [['Alertes', C.n, P.n], ['IPs uniques', Ln(C.ips), Ln(P.ips)], [T('Pays', 'Countries'), Ln(C.cn), Ln(P.cn)], ['Scénarios', Ln(C.sc), Ln(P.sc)]];
   const top10 = o => Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, 10);
   const rec = Object.entries(C.d).filter(([, s]) => s.size >= 3).map(([ip, s]) => [ip, s.size]).sort((a, b) => b[1] - a[1]).slice(0, 10), quiet = Object.keys(P.m).filter(m => !C.m[m]).map(m => [m, P.m[m]]);
   const newIps = Object.entries(C.ips).filter(([ip]) => !P.ips[ip]).sort((a, b) => b[1] - a[1]).slice(0, 10);
   // Comparaisons fixes : 7 j, 30 j, mois en cours (même nombre de jours que le mois précédent).
-  const today = new Date(), dom = today.getDate();
-  const mStart = new Date(today.getFullYear(), today.getMonth(), 1), pmStart = new Date(today.getFullYear(), today.getMonth() - 1, 1);
-  const span = (a, n) => [...Array(n)].map((_, i) => dayKey(a.getTime() + i * 864e5 + 12 * 36e5));
-  const cmp = [['7 derniers jours', keys(7), keys(7, 7), '7 j précédents'], ['30 derniers jours', keys(30), keys(30, 30), '30 j précédents'], ['Ce mois-ci', span(mStart, dom), span(pmStart, dom), 'même période le mois dernier']]
-    .map(([l, a, b, lb]) => { const A = aggDays(DH, a), B = aggDays(DH, b); return `<div class="c stat hs-cmp"><div class="kpi-label">${t(l)}</div><div class="kpi-value">${fmt(A.n)} <small>${t('alertes')}</small></div><div class="stat-foot">${pc(A.n, B.n)} <span>${t('vs')} ${t(lb)} (${fmt(B.n)})</span></div><div class="stat-foot"><span>${fmt(Ln(A.ips))} ${t('IPs uniques')}</span> ${pc(Ln(A.ips), Ln(B.ips))}</div></div>`; }).join('');
+  // Days are stored in UTC; the previous month can be shorter (31 March -> 28 or 29 days).
+  const today = new Date(now), Y = today.getUTCFullYear(), Mo = today.getUTCMonth(), dom = today.getUTCDate();
+  const mStart = Date.UTC(Y, Mo, 1), pmStart = Date.UTC(Y, Mo - 1, 1), pmDays = Math.min(dom, new Date(Date.UTC(Y, Mo, 0)).getUTCDate());
+  const span = (a, n) => [...Array(n)].map((_, i) => dayKey(a + i * 864e5));
+  const cmp = [['7 derniers jours', keys(7), keys(7, 7), '7 j précédents'], ['30 derniers jours', keys(30), keys(30, 30), '30 j précédents'], ['Ce mois-ci', span(mStart, dom), span(pmStart, pmDays), 'même période le mois dernier']]
+    .map(([l, a, b, lb]) => { const A = aggDays(DH, a), B = aggDays(DH, b), ok = covered(b); return `<div class="c stat hs-cmp"><div class="kpi-label">${t(l)}</div><div class="kpi-value">${fmt(A.n)} <small>${t('alertes')}</small></div><div class="stat-foot">${ok ? `${pc(A.n, B.n)} <span>${t('vs')} ${t(lb)} (${fmt(B.n)})</span>` : short}</div><div class="stat-foot"><span>${fmt(Ln(A.ips))} ${t('IPs uniques')}</span> ${ok ? pc(Ln(A.ips), Ln(B.ips)) : ''}</div></div>`; }).join('');
   // Graphique : par jour jusqu'à 90 j, par semaine (lundi) au-delà.
   const weekly = N > 90, cols = [], catTot = {};
   const addSc = (v, d) => { for (const sc in d?.sc || {}) { const c = cat(sc); v[c] = (v[c] || 0) + d.sc[sc]; catTot[c] = (catTot[c] || 0) + d.sc[sc]; } };
@@ -1919,16 +2016,15 @@ function renderHS() {
   const months = new Map();
   for (const k of Object.keys(DH).sort()) { const m = k.slice(0, 7), x = months.get(m) || []; x.push(k); months.set(m, x); }
   const mrows = [...months.entries()].slice(-12).reverse().map(([m, ks]) => { const A = aggDays(DH, ks), tsc = top10(A.sc)[0], tcn = top10(A.cn)[0], ttg = top10(A.tg)[0]; return `<tr><td>${esc(new Date(m + '-15T12:00:00Z').toLocaleDateString(DTL(), { month: 'long', year: 'numeric' }))}</td><td class="n">${fmt(A.n)}</td><td class="n">${fmt(Ln(A.ips))}</td><td class="n">${fmt(Ln(A.cn))}</td><td>${tsc ? esc(tsc[0]) : '-'}</td><td>${tcn ? cc(tcn[0]) : '-'}</td><td>${ttg ? esc(ttg[0]) : '-'}</td></tr>`; }).join('');
-  const first = Object.keys(DH).sort()[0];
-  $('#hc').innerHTML = `<div class="grid k">${kp.map(([l, a, b]) => `<div class="c stat"><div class="kpi-label">${t(l)}</div><div class="kpi-value">${fmt(a)}</div><div class="stat-foot">${pc(a, b)} <span>${t('vs période préc.')}</span></div></div>`).join('')}
+  $('#hc').innerHTML = `<div class="grid k">${kp.map(([l, a, b]) => `<div class="c stat"><div class="kpi-label">${t(l)}</div><div class="kpi-value">${fmt(a)}</div><div class="stat-foot">${covered(prev) ? `${pc(a, b)} <span>${t('vs période préc.')}</span>` : short}</div></div>`).join('')}
     <div class="c stat"><div class="kpi-label">${t('Couverture')}</div><div class="kpi-value">${C.n ? Math.round(C.dec / C.n * 100) : 0} %</div><div class="stat-foot">${fmt(C.n - C.dec)} ${t('alertes sans décision')}</div></div></div>
     <div class="grid g3 hs-cmps">${cmp}</div>
     <div class="c flush act-card"><div class="card-head hs-head"><h3>${t(weekly ? 'Activité par semaine' : 'Activité par jour')}</h3><span class="tx-muted ml-auto">${first ? t('Données depuis le') + ' ' + esc(new Date(first + 'T12:00:00Z').toLocaleDateString(DTL(), { dateStyle: 'long' })) : ''}</span></div><div id="hsChart" class="act-body"></div><div class="act-legend">${legendRows(catTot, c => 'alr|category=' + qv(c))}</div></div>
-    <div class="c"><h3>${t('Heures d\'activité')} <span class="tx-muted hs-sub">(${t('heure locale')})</span></h3><div class="hs-hours">${hl.map((v, i) => { const mx = Math.max(1, ...hl); return `<div class="hs-h" title="${String(i).padStart(2, '0')}:00 · ${fmt(v)} ${t('alertes')}"><i style="height:${Math.max(v ? 6 : 2, v / mx * 100).toFixed(0)}%;opacity:${(.35 + .65 * v / mx).toFixed(2)}"></i><small>${i % 3 ? '' : String(i).padStart(2, '0')}</small></div>`; }).join('')}</div>${C.h.some(Boolean) ? '' : `<p class="help">${t('Les heures sont collectées depuis la version 3.5.')}</p>`}</div>
-    <div class="grid g2">${list('Top IPs', top10(C.ips), { ban: true, fmt: k => `<span class="ip">${esc(k)}</span>` })}${list('Récidivistes (≥ 3 jours)', rec, { ban: true, fmt: k => `<span class="ip">${esc(k)}</span>` })}${list('Nouvelles IPs (absentes de la période préc.)', newIps, { ban: true, fmt: k => `<span class="ip">${esc(k)}</span>` })}${list('Top cibles', top10(C.tg), { xf: k => 'sites|' + k })}${list('Chemins les plus visés', top10(C.uri), { fmt: k => `<code>${esc(k)}</code>` })}${list('Top scénarios', top10(C.sc))}${list('Top pays', top10(C.cn), { fmt: cc })}${list('Top AS', top10(C.as))}${list('Top machines', top10(C.m))}${list('Machines silencieuses (actives période préc.)', quiet)}</div>
+    <div class="c"><h3>${t('Heures d\'activité')} <span class="tx-muted hs-sub">(${t('heure locale')})</span></h3><div class="hs-hours">${hl.map((v, i) => { const mx = Math.max(1, ...hl); return `<div class="hs-h" title="${String(i).padStart(2, '0')}:00 · ${fmt(v)} ${t('alertes')}"><i style="height:${Math.max(v ? 6 : 2, v / mx * 100).toFixed(0)}%;opacity:${(.35 + .65 * v / mx).toFixed(2)}"></i><small>${i % 3 ? '' : String(i).padStart(2, '0')}</small></div>`; }).join('')}</div>${C.h.some(Boolean) || !C.n ? '' : `<p class="help">${t('Les heures sont collectées depuis la version 3.5.')}</p>`}</div>
+    <div class="grid g2">${list('Top IPs', top10(C.ips), { ban: true, fmt: k => `<span class="ip">${esc(k)}</span>` })}${list('Récidivistes (≥ 3 jours)', rec, { ban: true, fmt: k => `<span class="ip">${esc(k)}</span>` })}${covered(prev) ? list('Nouvelles IPs (absentes de la période préc.)', newIps, { ban: true, fmt: k => `<span class="ip">${esc(k)}</span>` }) : ''}${list('Top cibles', top10(C.tg), { xf: k => 'sites|' + k })}${list('Chemins les plus visés', top10(C.uri), { fmt: k => `<code>${esc(k)}</code>` })}${list('Top scénarios', top10(C.sc))}${list('Top pays', top10(C.cn), { fmt: cc })}${list('Top AS', top10(C.as))}${list('Top machines', top10(C.m))}${list('Machines silencieuses (actives période préc.)', quiet)}</div>
     <div class="c"><h3>${t('Résumé mensuel')}</h3><div class="tw"><table><tr><th>${t('Mois')}</th><th class="n">${t('Alertes')}</th><th class="n">${t('IPs uniques')}</th><th class="n">${t('Pays')}</th><th>${t('Top scénario')}</th><th>${t('Top pays')}</th><th>${t('Top cible')}</th></tr>${mrows || `<tr class="empty-row"><td colspan="7">${t('Aucune donnée')}</td></tr>`}</table></div></div>`;
   syncHashSoon();
-  stackChart($('#hsChart'), cols, { aria: t('Activité') });
+  HS_COLS = cols; hsDraw();
 }
 
 /* =====================================================================
@@ -1939,7 +2035,9 @@ LOADERS.nf = { ttl: 20000, fetch: () => api('GET', '/api/notif'), render: () => 
 const nfo = async (b, okMsg) => { try { await api('POST', '/api/notif', b); LOADERS.nf.data = await api('GET', '/api/notif'); LOADERS.nf.at = Date.now(); renderNF(); if (okMsg) toast(okMsg); return true; } catch (e) { fail(e); return false; } };
 function renderNF() {
   const N = LOADERS.nf.data; if (!N) return;
+  const ch = $('#nrc').value;
   $('#nrc').innerHTML = N.channels.map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('');
+  if (N.channels.some(c => c.id === ch)) $('#nrc').value = ch;
   $('#nct').innerHTML = `<tr><th>${t('Nom')}</th><th>${t('Type')}</th><th>URL</th><th>${t('Token')}</th><th>${t('En-têtes')}</th><th></th></tr>` + (N.channels.map(c => `<tr><td>${esc(c.name)}</td><td><span class="badge ok">${esc(c.type)}</span></td><td class="ip">${esc(c.url)}</td><td>${c.k ? '••••' : '-'}</td><td class="ip">${esc(Object.keys(c.headers || {}).join(', ') || '-')}</td><td class="n"><span class="row-actions"><button class="xs w" data-nt="${esc(c.id)}">${t('Tester')}</button><button class="red xs w" data-ndc="${esc(c.id)}|${esc(c.name)}" aria-label="${t('Supprimer')}">✕</button></span></td></tr>`).join('') || `<tr class="empty-row"><td colspan="6">${t('Aucune donnée')}</td></tr>`);
   $('#nrt').innerHTML = `<tr><th>${t('Nom')}</th><th>${t('Type')}</th><th>${t('Canal')}</th><th>${t('Fenêtre / seuil')}</th><th>${t('Filtre')}</th><th></th></tr>` + (N.rules.map(r => `<tr><td>${esc(r.name)}</td><td>${esc(t(RULE_LBL[r.type] || r.type))}</td><td>${esc((N.channels.find(c => c.id === r.channel) || {}).name)}</td><td>${esc(r.window)} min / ${esc(r.threshold)}</td><td>${esc(r.scenario || '-')}</td><td class="n"><span class="row-actions"><button class="xs w${r.enabled ? ' on' : ''}" data-ntg="${esc(r.id)}" aria-pressed="${r.enabled}">${t(r.enabled ? 'Actif' : 'Inactif')}</button><button class="red xs w" data-ndr="${esc(r.id)}|${esc(r.name)}" aria-label="${t('Supprimer')}">✕</button></span></td></tr>`).join('') || `<tr class="empty-row"><td colspan="6">${t('Aucune donnée')}</td></tr>`);
   renderNLog();
@@ -1948,7 +2046,7 @@ function renderNLog() {
   const N = LOADERS.nf.data; if (!N) return;
   const q = $('#nlq').value.trim().toLowerCase(), st = $('#nls').value;
   const L = N.log.filter(l => (!st || l.st === st) && (!q || [l.rule, l.title, l.er].join(' ').toLowerCase().includes(q)));
-  $('#nlg').innerHTML = `<tr><th>${t('Date')}</th><th>${t('Règle')}</th><th>${t('Titre')}</th><th>${t('État')}</th></tr>` + (L.slice(0, 100).map(l => `<tr><td>${fd(l.t)}</td><td>${esc(l.rule)}</td><td>${esc(l.title)}</td><td>${l.st === 'ok' ? '<span class="badge ok">ok</span>' : `<span class="badge err">${esc(l.st)}</span> <span class="tx-muted">${esc(l.er)}</span>`}</td></tr>`).join('') || `<tr class="empty-row"><td colspan="4">${t('Aucune donnée')}</td></tr>`);
+  $('#nlg').innerHTML = `<tr><th>${t('Date')}</th><th>${t('Règle')}</th><th>${t('Titre')}</th><th>${t('État')}</th></tr>` + (L.slice(0, 100).map(l => `<tr><td>${fd(l.t)}</td><td>${esc(l.rule)}</td><td>${esc(l.title)}</td><td>${l.st === 'ok' ? '<span class="badge ok">ok</span>' : `<span class="badge err">${esc(t(l.st))}</span> <span class="tx-muted">${esc(tr(l.er))}</span>`}</td></tr>`).join('') || `<tr class="empty-row"><td colspan="4">${t('Aucune donnée')}</td></tr>`);
 }
 $('#nlq').addEventListener('input', renderNLog); $('#nls').onchange = renderNLog;
 $('#nlc').onclick = async () => { if (await confirmDlg({ title: t('Vider l\'historique d\'envoi ?'), ok: t('Vider l\'historique'), danger: true })) nfo({ op: 'clearLog' }, t('Action effectuée')); };
@@ -1979,12 +2077,30 @@ document.addEventListener('click', async e => {
    ===================================================================== */
 let blT = null;
 LOADERS.bl = { ttl: 5000, fetch: () => api('GET', '/api/blocklists'), render() { renderBL(); clearTimeout(blT); if ((this.data.running || this.data.estRunning) && tab === 'bl') blT = setTimeout(() => ensure('bl', true), 2500); } };
-const blo = async (b, okMsg) => { try { await api('POST', '/api/blocklists', b); if (okMsg) toast(okMsg); ensure('bl', true); return true; } catch (e) { fail(e); return false; } };
+const blo = async (b, okMsg) => { try { await api('POST', '/api/blocklists', b); if (b.op === 'cfg') BL_SAVED = BL_CFG; else if (b.op === 'aipdb') BL_SAVED = BL_AIP; if (okMsg) toast(okMsg); ensure('bl', true); return true; } catch (e) { fail(e); return false; } };
+/*
+ * The form is rebuilt at every refresh (every 2.5 s during an import or an estimate): fields the user has changed
+ * keep their value and focus. BL_SAVED: fields just saved, which take the server's value again with the next data.
+ */
+const BL_CFG = ['ble', 'bld', 'bli', 'blm', 'bln'], BL_AIP = ['aipk', 'aipc', 'aipl', 'aipe'];
+let BL_SEEN = null, BL_SAVED = [];
+const blChanged = el => (el.type === 'checkbox' ? el.checked !== el.defaultChecked : el.tagName === 'SELECT' ? !el.selectedOptions[0]?.defaultSelected && el.selectedIndex > 0 || [...el.options].some(o => o.defaultSelected && !o.selected) : el.value !== el.defaultValue);
+function blDraft() {
+  if (BL_SEEN !== LOADERS.bl.data) { BL_SEEN = LOADERS.bl.data; for (const id of BL_SAVED) $('#' + id)?.setAttribute('data-saved', ''); BL_SAVED = []; }
+  const els = [...BL_CFG, ...BL_AIP].map(id => $('#' + id)).filter(Boolean), vals = els.filter(el => !el.hasAttribute('data-saved') && blChanged(el)).map(el => [el.id, el.type === 'checkbox' ? el.checked : el.value]);
+  const f = document.activeElement, fid = els.includes(f) ? f.id : '';
+  let sel = null; if (fid) try { sel = [f.selectionStart, f.selectionEnd]; } catch {}
+  return () => {
+    for (const [id, v] of vals) { const el = $('#' + id); if (!el || el.disabled) continue; if (el.type === 'checkbox') el.checked = v; else if (el.tagName !== 'SELECT' || [...el.options].some(o => o.value === v)) el.value = v; }
+    if (fid) { const el = $('#' + fid); el?.focus({ preventScroll: true }); if (sel?.[0] != null) try { el.setSelectionRange(...sel); } catch {} }
+  };
+}
 function renderBL() {
   const BL = LOADERS.bl.data; if (!BL) return;
+  const restore = blDraft();
   const c = BL.cfg, l = BL.last, p = BL.progress;
   const errs = l?.exErr ? ` · <span class="tx-danger">${esc(tr(l.exErr))}</span>` : '';
-  $('#blc').innerHTML = `<div class="card-head"><h3><span>${ICO.block}</span>${t('Import de blocklists')}</h3><span class="tx-muted" style="font-size:12.5px">${BL.feeds.length} ${t('flux')} · ${t('dédoublonnage, allowlists respectées')}</span></div>
+  $('#blc').innerHTML = `<div class="card-head"><h3>${t('Import de blocklists')}</h3><span class="tx-muted" style="font-size:12.5px">${BL.feeds.length} ${t('flux')} · ${t('dédoublonnage, allowlists respectées')}</span></div>
     <fieldset class="w" style="border:0;padding:0;margin:0"><div class="toolbar">
       <label class="check"><input type="checkbox" id="ble" ${c.enabled ? 'checked' : ''}> ${t('Import automatique')}</label>
       <select id="blp" class="sr-only" tabindex="-1" aria-hidden="true">${['low', 'standard', 'high', 'maximum', 'embedded', 'server', 'max'].map(x => `<option ${x === c.preset ? 'selected' : ''}>${x}</option>`).join('')}</select>
@@ -1995,11 +2111,11 @@ function renderBL() {
     </div>
     ${blLevels(BL)}
     <div class="toolbar"><button id="bls">${t('Enregistrer')}</button><button id="blr" class="on" ${BL.running ? 'disabled' : ''}>${t('Importer maintenant')}</button><button id="bly" ${BL.running ? 'disabled' : ''}>${t('Simulation')}</button><button id="blx" class="red ml-auto">${t('Purger les IPs importées')}</button></div></fieldset>
-    ${p ? `<div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="${p.total}" aria-valuenow="${p.done}"><span style="width:${p.total ? p.done / p.total * 100 : 0}%"></span></div><div class="note">⏳ ${t('Import en cours…')} ${p.done}/${p.total} · ${fmt(p.pushed)} ${t('envoyées')}${p.current.length ? ' · ' + esc(p.current.join(', ')) : ''}</div>`
+    ${p ? `<div class="progress" role="progressbar" aria-valuemin="0" aria-valuemax="${p.total}" aria-valuenow="${p.done}"><span style="width:${p.total ? p.done / p.total * 100 : 0}%"></span></div><div class="note">${t('Import en cours…')} ${p.done}/${p.total} · ${fmt(p.pushed)} ${t('envoyées')}${p.current.length ? ' · ' + esc(p.current.join(', ')) : ''}</div>`
       : `<div class="note">${l ? `${t('Dernier')} : ${fd(l.at)}${l.dry ? ' (simulation)' : ''} - ${l.uniq != null ? `${fmt(l.uniq)} ${t('IPs uniques')}, ` : ''}${fmt(l.pushed)} ${t('envoyées')}, ${fmt(l.skipped)} ${t('ignorées')}, ${fmt(l.errors)} ${t('erreurs')}, ${Math.round(l.dur / 1000)} s` : t('Aucun import')} · ${fmt(BL.total)} ${t('IPs suivies')} · ${t('prochain')} : ${c.enabled && BL.next > 1 ? fd(BL.next) : '-'}${BL.bouncerKey ? '' : ` · <span class="tx-danger">${t('dédoublonnage LAPI inactif (LAPI_BOUNCER_KEY)')}</span>`}${errs}</div>`}
     ${blAipdb(BL)}`;
   renderBLFeeds();
-  blAipdbBind(BL);
+  blAipdbBind(BL); restore();
   $('#bls').onclick = () => blo({ op: 'cfg', enabled: $('#ble').checked, preset: $('#blp').value, duration: $('#bld').value.trim(), interval: $('#bli').value, max: $('#blm').value, channel: $('#bln').value }, t('Enregistré'));
   $('#blr').onclick = async () => { if (await confirmDlg({ title: t('Lancer l\'import maintenant ?'), target: [[t('Niveau'), t(BL_LV[c.preset]?.[0] || c.preset)], [t('Durée'), c.duration], [t('Flux'), BL.feeds.filter(f => f.on).length + ' / ' + BL.feeds.length]], ok: t('Lancer') })) blo({ op: 'run' }, t('Import lancé')); };
   $('#bly').onclick = () => blo({ op: 'run', dry: true }, t('Import lancé'));
@@ -2049,7 +2165,7 @@ function blLevels(BL) {
       <span class="bl-lvf">${x ? `<span>${fmt(x.feeds)} ${t('flux')}</span>` : ''}${x?.est ? `<span title="${esc(t('IPs uniques une fois les doublons entre listes retirés'))}">≈ ${fmt(x.est)} ${t('IPs uniques')}${x.known < x.estFeeds ? '*' : ''}</span>` : BL.estRunning ? `<span class="tx-muted">${t('calcul…')}</span>` : ''}${x?.fresh != null ? `<span class="tx-muted" title="${esc(t('Pas déjà bannies par CrowdSec : ce que l\'import enverrait vraiment'))}">${fmt(x.fresh)} ${t('nouvelles')}</span>` : ''}<span class="badge ${RISK[r][1]}">${t('faux positifs')} · ${t(RISK[r][0])}</span></span></button>`;
   };
   const legacy = ['embedded', 'server', 'max'].includes(c.preset);
-  return `<div class="bl-lvs-h"><b>${t('Niveau de protection')}</b>${BL.overrides ? `<span class="tx-muted">${fmt(BL.overrides)} ${t('flux modifiés à la main')}</span>` : ''}<span class="tx-muted ml-auto">${BL.estAt ? `${t('Estimation')} : ${fd(BL.estAt)}` : ''}</span><button type="button" class="xs" id="blest" ${BL.estRunning || BL.running ? 'disabled' : ''}>${BL.estRunning ? t('calcul…') : t('Recalculer')}</button></div>
+  return `<div class="bl-lvs-h"><b>${t('Niveau de protection')}</b>${BL.overrides ? `<span class="tx-muted">${fmt(BL.overrides)} ${t('flux modifiés à la main')}</span>` : ''}<span class="tx-muted ml-auto">${BL.estAt && (BL.levels || []).some(x => x.est) ? `${t('Estimation')} : ${fd(BL.estAt)}` : ''}</span><button type="button" class="xs" id="blest" ${BL.estRunning || BL.running ? 'disabled' : ''}>${BL.estRunning ? t('calcul…') : t('Recalculer')}</button></div>
     <div class="bl-lvs w">${['low', 'standard', 'high', 'maximum'].map(card).join('')}${legacy ? card(c.preset) : ''}</div>
     <p class="help bl-note">${t('Choisir un niveau active ses flux ; tu peux ensuite cocher ou décocher des flux un par un. Les IPs sont comptées une seule fois même si plusieurs listes les contiennent ; « nouvelles » = pas déjà bannies par CrowdSec (clé bouncer requise). * certains flux n\'ont pas pu être téléchargés.')}</p>`;
 }
@@ -2071,7 +2187,7 @@ function renderBLFeeds() {
       <td>${L ? (L.err ? `<div class="err-detail">${esc(tr(L.err))}</div>` : '<span class="badge ok">OK</span>') : '<span class="tx-muted">-</span>'}</td><td class="n">${f.custom ? `<button class="red xs w" data-bld="${esc(f.id)}|${esc(f.name)}" aria-label="${t('Supprimer')}">✕</button>` : ''}</td></tr>`; }).join('') || `<tr class="empty-row"><td colspan="9">${t('Aucun flux')}</td></tr>`);
 }
 $('#blq').addEventListener('input', renderBLFeeds); $('#blqs').onchange = renderBLFeeds;
-document.addEventListener('change', e => { if (e.target.dataset?.blt) blo({ op: 'toggle', id: e.target.dataset.blt, on: e.target.checked }); });
+document.addEventListener('change', e => { if (e.target.dataset?.blt) blo({ op: 'toggle', id: e.target.dataset.blt, on: e.target.checked }).then(ok => { if (!ok) renderBLFeeds(); }); });
 document.addEventListener('click', async e => {
   const b = e.target.closest('[data-bld]'); if (!b) return;
   const [id, n] = b.dataset.bld.split('|');
@@ -2082,13 +2198,13 @@ $('#cba').onclick = async () => { if (await blo({ op: 'addCustom', name: $('#cbn
 /* =====================================================================
    PARAMÈTRES
    ===================================================================== */
-async function loadSettings(force) {
-  paintCtiSettings(force); paintConn();
+function loadSettings(force) { paintCtiSettings(force); paintConn(); paintSrv(force); }
+async function paintSrv(force) {
   const el = $('#srvInfo'); el.textContent = t('Chargement…');
   try { const s = serverPos(await loadMapCfg(force)); el.textContent = s ? `${s.name} · ${s.lat.toFixed(3)}, ${s.lon.toFixed(3)}${s.ip ? ' · ' + s.ip : ''}` : t('Position indisponible (accès Internet requis).'); }
   catch { el.textContent = t('Position indisponible'); }
 }
-$('#srvRefresh').onclick = () => loadSettings(true);
+$('#srvRefresh').onclick = () => paintSrv(true);     // not loadSettings: it would reset the connection form being filled in
 /* ---------- Connexion à CrowdSec (LAPI, machine, clé bouncer, métriques) ---------- */
 let CONN = null;
 const SRC = { ui: 'enregistré ici', env: 'variable d\'environnement', none: 'non défini' };
@@ -2106,12 +2222,14 @@ async function paintConn() {
   const iv = $('#cnDbIv'), ivs = String(CONN.dbFlushInterval || 3600);
   if (![...iv.options].some(o => o.value === ivs)) iv.add(new Option(Math.round(ivs / 60) + ' min', ivs));
   iv.value = ivs; iv.disabled = !CONN.dbContainer;
-  $('#cnDbStatus').textContent = !CONN.dbContainer ? t('Désactivé') : !f.at ? t('Activé, premier passage dans moins d\'une minute') : f.ok ? `${t('Dernier passage')} : ${new Date(f.at).toLocaleString()} · ${f.deleted} ${t('décisions supprimées')}` : `${t('Échec du dernier passage')} : ${f.err}`;
+  $('#cnDbStatus').textContent = !CONN.dbContainer ? t('Désactivé') : !f.at ? t('Activé, premier passage dans moins d\'une minute') : f.ok ? `${t('Dernier passage')} : ${fd(f.at)} · ${fmt(f.deleted)} ${t('décisions supprimées')}` : `${t('Échec du dernier passage')} : ${tr(f.err)}`;
 }
 $('#cnDbOn').onchange = () => { $('#cnDb').disabled = $('#cnDbIv').disabled = !$('#cnDbOn').checked; if ($('#cnDbOn').checked && !$('#cnDb').value) $('#cnDb').value = 'crowdsec-db'; };
 const cnBody = () => {
   const b = { lapiUrl: $('#cnUrl').value.trim(), machineId: $('#cnId').value.trim(), metrics: $$('#cnMetrics .cn-row').map(r => ({ name: r.querySelector('.cn-n').value.trim(), url: r.querySelector('.cn-u').value.trim() })).filter(m => m.url) };
   if ($('#cnPw').value) b.machinePassword = $('#cnPw').value; if ($('#cnKey').value) b.bouncerKey = $('#cnKey').value.trim();
+  // Unchanged sources are not sent, otherwise saving another field would freeze METRICS_URLS here.
+  const mk = l => JSON.stringify(l.map(m => [m.name, m.url])); if (CONN && mk(b.metrics) === mk(CONN.metrics)) delete b.metrics;
   if (b.lapiUrl === CONN?.lapiUrl) delete b.lapiUrl; if (b.machineId === CONN?.machineId) delete b.machineId;
   const ct = $('#cnCt').value.trim(), dd = +$('#cnDd').value, sd = +$('#cnSd').value;
   if (ct && ct !== CONN?.container) b.container = ct; if (dd && dd !== CONN?.ddnsInterval) b.ddnsInterval = dd; if (sd && sd !== CONN?.statsDays) b.statsDays = sd;
@@ -2120,7 +2238,7 @@ const cnBody = () => {
   const iv = +$('#cnDbIv').value; if (db && iv && iv !== CONN?.dbFlushInterval) b.dbFlushInterval = iv;
   return b;
 };
-const testHtml = r => `<div class="cn-res ${r.lapi.ok ? 'ok' : 'bad'}">LAPI : ${r.lapi.ok ? t('connexion réussie') + ` (${r.lapi.ms} ms)` : esc(r.lapi.error)}</div>` + (r.container ? `<div class="cn-res ${r.container.ok ? 'ok' : 'bad'}">${t('Conteneur')} ${esc(r.container.name)} : ${r.container.ok ? t('en marche') + (r.container.image ? ` (${esc(r.container.image)})` : '') : esc(({ missing: t('introuvable'), stopped: t('arrêté'), socket: t('Socket Docker introuvable') })[r.container.code] || r.container.error)}</div>` : '') + (r.dbContainer ? `<div class="cn-res ${r.dbContainer.ok ? 'ok' : 'bad'}">${t('Conteneur')} ${esc(r.dbContainer.name)} : ${r.dbContainer.ok ? t('en marche') : esc(({ missing: t('introuvable'), stopped: t('arrêté'), socket: t('Socket Docker introuvable') })[r.dbContainer.code] || r.dbContainer.error)}</div>` : '') + r.metrics.map(m => `<div class="cn-res ${m.ok ? 'ok' : 'bad'}">${esc(m.name)} : ${m.ok ? t('métriques reçues') : esc(m.error)}</div>`).join('');
+const testHtml = r => `<div class="cn-res ${r.lapi.ok ? 'ok' : 'bad'}">LAPI : ${r.lapi.ok ? t('connexion réussie') + ` (${r.lapi.ms} ms)` : esc(tr(r.lapi.error))}</div>` + (r.container ? `<div class="cn-res ${r.container.ok ? 'ok' : 'bad'}">${t('Conteneur')} ${esc(r.container.name)} : ${r.container.ok ? t('en marche') + (r.container.image ? ` (${esc(r.container.image)})` : '') : esc(({ missing: t('introuvable'), stopped: t('arrêté'), socket: t('Socket Docker introuvable') })[r.container.code] || tr(r.container.error))}</div>` : '') + (r.dbContainer ? `<div class="cn-res ${r.dbContainer.ok ? 'ok' : 'bad'}">${t('Conteneur')} ${esc(r.dbContainer.name)} : ${r.dbContainer.ok ? t('en marche') : esc(({ missing: t('introuvable'), stopped: t('arrêté'), socket: t('Socket Docker introuvable') })[r.dbContainer.code] || tr(r.dbContainer.error))}</div>` : '') + r.metrics.map(m => `<div class="cn-res ${m.ok ? 'ok' : 'bad'}">${esc(m.name)} : ${m.ok ? t('métriques reçues') : esc(tr(m.error))}</div>`).join('');
 $('#cnAddM').onclick = () => $('#cnMetrics').insertAdjacentHTML('beforeend', cnRow());
 document.addEventListener('click', e => { const d = e.target.closest('[data-cn-del]'); if (d) { d.closest('.cn-row').remove(); if (!$('#cnMetrics .cn-row')) $('#cnMetrics').innerHTML = cnRow(); } });
 $('#cnTestBtn').onclick = async () => { const b = $('#cnTestBtn'); b.disabled = true; $('#cnTest').textContent = t('Test en cours…'); try { $('#cnTest').innerHTML = testHtml(await api('POST', '/api/connection', { op: 'test', ...cnBody() })); } catch (e) { $('#cnTest').textContent = e.message; } b.disabled = false; };
@@ -2157,6 +2275,8 @@ $('#lang').onchange = e => {
   if (DATA_VIEWS.includes(tab)) { if (tab === 'map') renderMap(); else renderActive(); }
   for (const k in LOADERS) if (LOADERS[k].data !== undefined) LOADERS[k].render();
   loadSettings(); loadHealth(); loadMe(); ['aq', 'df'].forEach(renderActiveChips);
+  paintColPop(); MAP.svg?.attr('aria-label', t('Carte mondiale des attaques'));
+  if (D) $('#extCount').textContent = fmt(D.hidden?.n || 0) + ' ' + t('masquées');
   $('#sbStatus').textContent = clock();
 };
 
@@ -2224,14 +2344,56 @@ window.CSUI = Object.freeze({
 });
 
 /* =====================================================================
+   SMALL SCREENS: TABLES AS STACKED ROWS
+   Every `.tw > table` gets column labels copied onto its cells (data-l) and the class `stk` when the
+   screen is too narrow for it; the layout itself is CSS (end of app.css). Also names empty header
+   cells and makes scroll areas without any control reachable with the keyboard.
+   ===================================================================== */
+const STK_SM = matchMedia('(max-width:640px)'), STK_MD = matchMedia('(max-width:1180px)');
+const STK_WIDE = ['at', 'dt', 'mapT', 'blt'];          // too many columns for a tablet as well
+function stackTables() {
+  for (const T of $$('.tw > table:not(.eg-stack)')) {
+    const head = [...T.rows].find(r => r.querySelector('th')); if (!head) continue;
+    const ths = [...head.cells], on = STK_SM.matches || (STK_MD.matches && STK_WIDE.includes(T.id));
+    ths.forEach((h, i) => { if (!h.textContent.trim() && !h.querySelector('input')) h.innerHTML = `<span class="sr-only" data-nolabel>${t(i ? 'Actions' : 'État')}</span>`; });
+    T.classList.toggle('stk', on); if (!on) continue;
+    T.setAttribute('role', 'table');                   // display:block drops the native table semantics
+    const lb = ths.map(h => (h.querySelector('[data-nolabel]') ? '' : (h.querySelector('span') || h).textContent.trim()));
+    // Row title: the scenario when the row starts with an id or a date, otherwise the first labelled column.
+    const first = lb.findIndex(Boolean), sc = lb.indexOf(t('Scénario'));
+    const main = sc > first && ['#', 'ID', t('Date')].includes(lb[first]) ? sc : lb.findIndex(x => x && x !== '#' && x !== 'ID');
+    for (const r of T.querySelectorAll('tr:not([data-stk])')) {
+      r.dataset.stk = r === head ? 'h' : ''; r.setAttribute('role', 'row');
+      [...r.cells].forEach((c, i) => {
+        if (r === head) { c.setAttribute('role', 'columnheader'); return; }
+        c.setAttribute('role', 'cell'); if (c.colSpan > 1) return;
+        if (i === main) c.classList.add('stk-m');
+        else if (lb[i] && lb[i] !== t('Actions')) { c.dataset.l = lb[i]; if (/^-?$/.test(c.textContent.trim()) && !c.querySelector('button,svg,img')) c.classList.add('stk-0'); }
+        else c.classList.add(c.querySelector('input[type=checkbox]') ? 'stk-s' : 'stk-a');
+      });
+    }
+  }
+  for (const w of $$('.tw')) {
+    if (!w.querySelector('a[href],button,input,select,th[tabindex],tr[tabindex]')) w.tabIndex = 0; else w.removeAttribute('tabindex');
+  }
+}
+const hasTable = n => n instanceof HTMLElement && (n.matches('table,tbody,tr,.tw') || !!n.querySelector('.tw'));
+new MutationObserver(ms => { if (ms.some(m => m.target instanceof HTMLElement && [...m.addedNodes].some(hasTable))) stackTables(); }).observe(document.body, { childList: true, subtree: true });
+[STK_SM, STK_MD].forEach(q => q.addEventListener('change', stackTables));
+
+/* =====================================================================
    DÉMARRAGE (après le chargement des modules)
    ===================================================================== */
 function start() {
 I18N.capture(); I18N.apply();
 $('#thSel').value = ls.get('th', 'dark'); applyTheme();
 $('#ext').checked = ls.get('ext', '0') === '1';
-$('#ext').onchange = e => { ls.set('ext', e.target.checked ? '1' : '0'); paintSnapshot(); load(); };
-$('#rg').onchange = () => { syncRangeChips(); paintSnapshot(); load(); syncHashSoon(); if (LOADERS.mt) { LOADERS.mt.at = 0; if (tab === 'mt') ensure('mt', true); } };
+// A load already running is for the previous period or option: wait for it, then load again.
+const reload = () => { if (loading) loading.then(() => load()); else load(); };
+$('#ext').onchange = e => { ls.set('ext', e.target.checked ? '1' : '0'); paintSnapshot(); reload(); };
+$('#rg').onchange = () => {
+  const g = +$('#rg').value; if (g && +$('#mapRange').value > g) { $('#mapRange').value = '0'; ls.set('mapRange', '0'); }
+  syncRangeChips(); syncMapChips(); paintSnapshot(); reload(); syncHashSoon(); if (LOADERS.mt) { LOADERS.mt.at = 0; if (tab === 'mt') ensure('mt', true); } };
 $('#rf').onclick = () => { load(true).then(ok => { if (ok) toast(t('Données à jour')); }); loadHealth(); if (LOADERS[tab]) ensure(tab, true); if (tab === 'st') loadSettings(true); };
 Object.keys(SVIEW).forEach(svRenderBtn);
 started = true;

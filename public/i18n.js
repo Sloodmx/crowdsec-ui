@@ -7,6 +7,12 @@
 (function () {
   'use strict';
   const EN = {
+    // Map period, short history
+    'Toute la période choisie en haut de la page': 'The whole period selected at the top of the page',
+    'Historique trop court pour comparer': 'Not enough history to compare',
+    'Historique des compteurs': 'Counter history',
+    'Les compteurs ci-dessous partent de zéro au premier relevé de l\'interface et se remplissent avec le temps. Pour le cumul depuis le démarrage de CrowdSec, choisis la période « Tout ».': 'The counters below start from zero at the first reading taken by this interface and fill up over time. For totals since CrowdSec started, select the "All" period.',
+    'Indisponible': 'Unavailable',
     // Navigation / structure
     'Dashboard': 'Dashboard', 'Carte mondiale': 'World map', 'Décisions': 'Decisions', 'Alertes': 'Alerts', 'Statistiques': 'Statistics', 'Métriques': 'Metrics', 'Paramètres': 'Settings',
     'Allowlists': 'Allowlists', 'Blocklists': 'Blocklists', 'Notifications': 'Notifications',
@@ -135,7 +141,17 @@
     'Aucune vue enregistrée. Filtrez la page puis enregistrez la vue pour la retrouver en un clic.': 'No saved views yet. Filter the page, then save the view to get it back in one click.',
     'Enregistrer la vue…': 'Save view…', 'Enregistrer la vue': 'Save view', 'Copier le lien': 'Copy link', 'Vue appliquée': 'View applied', 'Vue enregistrée': 'View saved', 'Vue renommée': 'View renamed', 'Vue supprimée': 'View deleted',
     'Appliquer par défaut à l\'ouverture de la page': 'Apply by default when the page opens', 'Contenu de la vue': 'View content', 'Remplacer': 'Replace',
+    // Server messages and connection-test results that had no English version
+    'Adresse IP invalide': 'Invalid IP address', 'Identifiant invalide': 'Invalid ID', 'LAPI indisponible': 'LAPI unavailable', 'Géolocalisation impossible': 'Geolocation failed',
+    'non autorisé (ALLOWED_CONTAINERS)': 'not allowed (ALLOWED_CONTAINERS)', 'pas de métriques CrowdSec': 'no CrowdSec metrics', 'index.html introuvable': 'index.html not found',
+    'HTTP 401 : identifiant ou mot de passe refusé': 'HTTP 401: machine ID or password rejected', 'HTTP 403 : identifiant ou mot de passe refusé': 'HTTP 403: machine ID or password rejected',
     'Une vue porte déjà ce nom : elle sera remplacée.': 'A view with this name already exists: it will be replaced.', 'Renommer la vue': 'Rename view', 'Nouveau nom': 'New name', 'Supprimer la vue enregistrée ?': 'Delete saved view?',
+    // Desktop shell: health summary, topbar, settings, form hints
+    'Opérationnel': 'Operational', 'Détail par composant': 'Details by component',
+    'IP, scénario, pays…': 'IP, scenario, country…', 'Interface': 'Interface',
+    'Appliqués immédiatement, sans rechargement.': 'Applied immediately, no reload.',
+    'Interface, position du serveur, réputation CTI et connexion à CrowdSec.': 'Interface, server location, CTI reputation and CrowdSec connection.',
+    'ex : 7d': 'e.g. 7d', 'ex : 60': 'e.g. 60', 'ex : 50': 'e.g. 50', 'Seuil (alertes ou sec.)': 'Threshold (alerts or sec.)',
   };
 
   // Anglais par défaut ; le français reste disponible et mémorisé dans le navigateur.
@@ -170,6 +186,7 @@
 
   /** Traduit un message d'erreur serveur (texte exact, préfixe connu ou « libellé : détail »). */
   const PREFIX = [
+    ['Conteneur non autorisé : ajoute-le à ALLOWED_CONTAINERS', 'Container not allowed: add it to ALLOWED_CONTAINERS'], ['Intervalle de nettoyage invalide', 'Invalid cleanup interval'],
     ['Login LAPI refusé', 'LAPI login refused'], ['Réponse de login LAPI invalide', 'Invalid LAPI login response'], ["Échec de l'envoi : ", 'Delivery failed: '],
     ['En-tête réservé : ', 'Reserved header: '], ["Nom d'en-tête invalide : ", 'Invalid header name: '], ["Valeur d'en-tête invalide : ", 'Invalid header value: '],
     ['Réponse trop volumineuse', 'Response too large'], ['Allowlists indisponibles : ', 'Allowlists unavailable: '], ['Dédoublonnage LAPI : ', 'LAPI deduplication: '],
@@ -180,7 +197,9 @@
     m = String(m ?? '');
     if (lang !== 'en' || !m) return m;
     if (EN[m] != null) return EN[m];
-    for (const [fr, en] of PREFIX) if (m.startsWith(fr)) return (en + m.slice(fr.length)).replace(' sur ', ' on ').replace(' pour la machine ', ' for machine ').replace(' introuvable', ' not found').replace(' arrêté', ' stopped');
+    for (const [fr, en] of PREFIX) if (m.startsWith(fr)) return (en + m.slice(fr.length)).replace(' sur ', ' on ').replace(' pour la machine ', ' for machine ').replace(' introuvable', ' not found').replace(' arrêté', ' stopped')
+      .replace(' non autorisé (', ' not allowed (').replace(/\((\d+) à (\d+)\)/, '($1 to $2)').replace(/(\d) Mo\b/g, '$1 MB').replace(/« (.*?) »/, '"$1"')
+      .replace(' : identifiant ou mot de passe refusé', ': machine ID or password rejected').replace(" (rien n'a été enregistré)", ' (nothing was saved)').replace(/(\d) recherches\)/, '$1 lookups)');
     const i = m.indexOf(' : ');
     if (i > 0 && EN[m.slice(0, i)] != null) return EN[m.slice(0, i)] + ': ' + m.slice(i + 3);
     return m;
