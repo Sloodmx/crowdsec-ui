@@ -558,7 +558,7 @@ Look at the LAPI time in the sidebar health panel. A high value, several seconds
 The browser must be able to reach `cdn.jsdelivr.net` or `unpkg.com` to download the world-atlas map data.
 
 ### "EACCES" or "permission denied" on /data
-The container runs with `cap_drop: ALL`, so it can only write to a `./data` folder owned by root, which is the default when Docker creates it. Fix an existing folder with `sudo chown -R root:root ./data`.
+The container runs as the unprivileged `node` user (UID/GID 1000) with `cap_drop: ALL`, so it can only write to a `./data` folder owned by 1000:1000. Fix an existing folder with `sudo chown -R 1000:1000 ./data` (a folder created by an earlier version was owned by root).
 
 ---
 
