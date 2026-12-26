@@ -10,6 +10,12 @@ RUN rm -rf /usr/local/lib/node_modules /usr/local/bin/npm /usr/local/bin/npx /us
 COPY server.js ./
 COPY src ./src
 COPY public ./public
+# The container runs as the unprivileged node user (uid/gid 1000). The ./data volume
+# must be owned by 1000:1000 on the host (chown -R 1000:1000 ./data).
+RUN mkdir -p /data && chown node:node /data
+USER node
 EXPOSE 3000
 STOPSIGNAL SIGTERM
+HEALTHCHECK --interval=30s --timeout=3s --start-period=10s \
+  CMD node -e "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 CMD ["node","server.js"]
