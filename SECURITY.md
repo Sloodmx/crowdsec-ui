@@ -15,6 +15,21 @@ CrowdSec Web UI is an **administration tool**. Anyone with the admin account can
 | Notification tokens and custom headers | Masked in every API response, log and error message; `notif.json` written with mode `0600` |
 | Host (via the Docker socket) | Same host as the LAPI only; only the containers in `CROWDSEC_CONTAINER`, `DB_CONTAINER` and `ALLOWED_CONTAINERS`; `cscli` is executed with an argument array, never through a shell |
 
+## Follow-up review (v3.12.0, December 2026)
+
+| # | Severity | Finding | Fix |
+|---|---|---|---|
+| 1 | High | Changing the LAPI URL in *Settings* (or a notification channel URL) reused the stored machine password, bouncer key, notification token and custom headers against the new origin. | Changing the LAPI origin requires re-entering the machine password and disables the previous bouncer key; changing a channel origin clears its token/headers unless explicitly re-entered. Masked values are never accepted as new secrets. Origin changes are audited. |
+| 2 | High | `READ_ONLY=true` still ran background SQL purges, notifications and weekly reports. | `dbflush`, `notify.tick` and `report.tick` are no-ops in read-only mode. |
+| 3 | High | `next` after login could redirect outside the UI through a normalized `//host` path. | `next` is validated on the normalized URL client- and server-side. |
+| 4 | Medium | `METRICS_URLS` could smuggle a second URL through `;`, and metadata hostnames with a trailing dot bypassed `isMetadataUrl`. | Sources are revalidated after serialization; hostnames are normalized and extra metadata aliases are refused. |
+| 5 | Medium | IPv4-mapped or expanded IPv6 forms bypassed private/broad checks and `covers()`; outbound URLs with `user:pass@` failed in `fetch`. | Canonical IPv4/IPv6 checks via `net.BlockList`, mapped `/128 → /32` handling, and Basic credentials extracted from URLs into an `Authorization` header. |
+| 6 | Medium | Read-only responses exposed URL paths/queries with secrets (notifications, metrics, LAPI, custom feeds). | `maskUrl` hides credentials, query values and opaque path segments; `redact()` covers more patterns and no longer breaks JSON. |
+| 7 | Medium | Blocklist feeds: ThreatFox returned HTTP 410, Binary Defense redirected, Avastel threshold skipped 0.95 rows. | ThreatFox uses the current keyed export (`THREATFOX_API_KEY`, disabled without it), Binary Defense uses its final URL, Avastel imports confidence ≥ 0.95. |
+| 8 | Medium | Account lockout was a global DoS and Basic failures did not feed the account counter. | Per-IP lockout plus per-account throttling (including in-flight attempts) that never blocks a correct password; Basic failures count too. |
+| 9 | Low | Store write failures were swallowed; audit log writes were not awaited or mode 600; logs were not masked. | Store rejects on failure, audit writes are serialized/flushed on shutdown with mode `0600`, logs and health errors pass through `redact()`. |
+| 10 | Low | CTI quota could be exceeded concurrently or consumed by 5xx; statistics cursor/backfill edge cases; state files with wrong JSON types could crash. | Synchronous quota reservation with rollback and per-IP single-flight; validated statistics/state files; corrected backfill and retention. |
+
 ## Security audit (v3.11.0)
 
 The server core, the Docker and outbound integrations and the frontend were reviewed again in December 2026. No critical finding; the fixes below ship in v3.11.0.

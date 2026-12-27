@@ -1,45 +1,67 @@
 'use strict';
 // Récupération et parsing des métriques Prometheus des agents CrowdSec (METRICS_URLS).
 const C = require('./config');
-const { readLimited, redact } = require('./util');
+const { readLimited, redact, httpUrl, isMetadataUrl, safeFetch } = require('./util');
 const store = require('./store');
 
-const unesc = s => (s.includes('\\') ? s.replace(/\\(.)/g, (_, c) => (c === 'n' ? '\n' : c)) : s);
+const unesc = s => { s = String(s ?? ''); return s.includes('\\') ? s.replace(/\\(.)/g, (_, c) => (c === 'n' ? '\n' : c)) : s; };
 function parseProm(t) {
   const out = [];
-  for (const l of t.split('\n')) {
+  for (const raw of String(t ?? '').split(/\r?\n/)) {
+    const l = raw.trim();
     if (!l || l[0] === '#') continue;
-    const m = l.match(/^(cs_\w+|process_start_time_seconds)(?:\{(.*)\})?\s+(\S+)/);
+    const m = /^(cs_[A-Za-z0-9_:]+|process_start_time_seconds)(?=[\s{])/.exec(l);
     if (!m || m[1].endsWith('_bucket')) continue;
+    const n = m[1];
+    let i = n.length;
     const lb = {};
-    if (m[2]) for (const k of m[2].matchAll(/(\w+)="((?:[^"\\]|\\.)*)"/g)) lb[k[1]] = unesc(k[2]);
-    const v = +m[3];
-    if (!Number.isFinite(v)) continue;
-    out.push({ n: m[1], l: lb, v });
+    if (l[i] === '{') {
+      let j = i + 1, q = false;
+      for (; j < l.length; j++) {
+        const ch = l[j];
+        if (q) { if (ch === '\\') j++; else if (ch === '"') q = false; }
+        else if (ch === '"') q = true;
+        else if (ch === '}') break;
+      }
+      if (j >= l.length) continue;
+      for (const kv of l.slice(i + 1, j).matchAll(/([a-zA-Z_][a-zA-Z0-9_]*)="((?:[^"\\]|\\.)*)"/g)) lb[kv[1]] = unesc(kv[2]);
+      i = j + 1;
+    }
+    const rest = l.slice(i).trim();
+    if (!rest) continue;
+    const tok = rest.split(/\s+/)[0];                       // éventuel timestamp ignoré
+    const v = Number(tok);
+    if (!Number.isFinite(v)) continue;                      // NaN / +Inf / -Inf ignorés
+    out.push({ n, l: lb, v });
   }
   return out;
 }
 
 /** "Name=URL;Name=URL". An entry without a name is called agentN; names are made unique, because counters are tracked by source name. */
 function parseSources(str) {
-  const used = new Set();
-  return String(str || '').split(';').map(s => s.trim()).filter(Boolean).map((s, n) => {
+  const used = new Set(), out = [];
+  const parts = String(str || '').split(';').map(s => s.trim()).filter(Boolean);
+  for (let n = 0; n < parts.length; n++) {
+    const s = parts[n];
     const i = /^https?:\/\//i.test(s) ? -1 : s.indexOf('=');
     const base = (i > 0 && s.slice(0, i).trim()) || 'agent' + (n + 1), url = s.slice(i + 1).trim();
+    if (!url || url.includes(';') || base.includes(';') || !httpUrl(url) || isMetadataUrl(url)) continue;
     let name = base;
     for (let k = 2; used.has(name); k++) name = `${base.slice(0, 35)} (${k})`;
     used.add(name);
-    return { name, url };
-  });
+    out.push({ name, url });
+  }
+  return out;
 }
 const sources = () => parseSources(C.METRICS_URLS);
+let srcsSeen = sources();
 
 async function fetchMetrics() {
   return {
     sources: await Promise.all(sources().map(async s => {
       try {
-        const r = await fetch(s.url, { headers: { 'User-Agent': C.UA }, redirect: 'error', signal: AbortSignal.timeout(5000) });
-        if (!r.ok) throw new Error('HTTP ' + r.status);
+        const r = await safeFetch(s.url, { headers: { 'User-Agent': C.UA }, redirect: 'error', signal: AbortSignal.timeout(5000) });
+        if (!r.ok) { r.body?.cancel().catch(() => {}); throw new Error('HTTP ' + r.status); }
         return { name: s.name, samples: parseProm(await readLimited(r, 20 * 1048576)) };
       } catch (e) { return { name: s.name, error: redact(e.cause?.code || e.message) }; }
     })),
@@ -71,15 +93,38 @@ function getMetrics() {
 const HF = 'metrics-history.json', SNAP_MS = 5 * 60000;
 const isCtr = n => /_(total|sum|count)$/.test(n) || n === 'cs_appsec_rule_hits';      // the only CrowdSec counter without a suffix
 const skey = (src, x) => src + '\u0001' + x.n + '\u0001' + Object.keys(x.l).sort().map(k => k + '=' + x.l[k]).join('\u0002');
+const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
 let H = store.load(HF, null);
-if (!H || !Array.isArray(H.keys) || !Array.isArray(H.snaps)) H = { keys: [], last: {}, adj: {}, snaps: [], esc: 1 };
+if (!isObj(H) || !Array.isArray(H.keys) || !Array.isArray(H.snaps)) H = { keys: [], last: {}, adj: {}, snaps: [], esc: 1 };
+H.last = isObj(H.last) ? H.last : {}; H.adj = isObj(H.adj) ? H.adj : {}; H.seen = isObj(H.seen) ? H.seen : {};
+H.snaps = H.snaps.filter(s => isObj(s) && Number.isFinite(s.t)).map(s => ({ ...s, a: Array.isArray(s.a) ? s.a : [] }));
 // Keys saved before v3.12 hold label values with their Prometheus escapes: convert them once.
-if (!H.esc) { const o = m => Object.fromEntries(Object.entries(m || {}).map(([k, v]) => [unesc(k), v])); H.keys = H.keys.map(unesc); H.last = o(H.last); H.adj = o(H.adj); H.esc = 1; }
-H.seen ??= {};                           // key -> last time the series was exposed
+if (!H.esc) {
+  const o = m => Object.fromEntries(Object.entries(m || {}).map(([k, v]) => [unesc(k), v]));
+  H.keys = H.keys.map(unesc); H.last = o(H.last); H.adj = o(H.adj); H.seen = o(H.seen); H.esc = 1;
+}
 let KI = new Map(H.keys.map((k, i) => [k, i])), savedAt = Date.now();
 const kidx = k => { let i = KI.get(k); if (i == null) { i = H.keys.length; H.keys.push(k); KI.set(k, i); } return i; };
 // Baisse de moins de 1 % : valeur en cache un peu plus ancienne, pas un redémarrage.
 const adjNow = (k, v) => { const l = H.last[k]; return l == null ? v : H.adj[k] + (v >= l ? v - l : l - v < l * 0.01 ? 0 : v); };
+
+/** Supprime toutes les séries d'une source (préfixe `name\u0001`) de l'historique et reconstruit les index. */
+function dropSource(name) {
+  const pre = name + '\u0001';
+  const drop = new Set();
+  H.keys.forEach((k, i) => { if (typeof k === 'string' && k.startsWith(pre)) drop.add(i); });
+  for (const f of ['last', 'adj', 'seen']) for (const k of Object.keys(H[f])) if (k.startsWith(pre)) delete H[f][k];
+  if (!drop.size) return false;
+  const map = new Map(), nk = [];
+  H.keys.forEach((k, i) => { if (!drop.has(i)) { map.set(i, nk.length); nk.push(k); } });
+  for (const s of H.snaps) {
+    const old = Array.isArray(s.a) ? s.a : [], a = [];
+    for (let i = 0; i < old.length; i++) if (old[i] != null && map.has(i)) a[map.get(i)] = old[i];
+    s.a = a;
+  }
+  H.keys = nk; KI = new Map(nk.map((k, i) => [k, i]));
+  return true;
+}
 
 function prune(now) {
   const seen = new Set(), keep = [];
@@ -104,6 +149,7 @@ function prune(now) {
 }
 /** Enregistre un instantané à partir de métriques fraîches (sources en erreur ignorées). */
 function record(m, now = Date.now()) {
+  if (!m || !Array.isArray(m.sources) || !m.sources.length) return;    // jamais de snapshot vide sans source
   for (const s of m.sources) {
     if (s.error) continue;
     for (const x of s.samples) {
@@ -115,20 +161,54 @@ function record(m, now = Date.now()) {
   const a = []; for (const k in H.adj) a[kidx(k)] = Math.round(H.adj[k] * 1e6) / 1e6;
   H.snaps.push({ t: now, a });
   prune(now);
-  if (now - savedAt > 30 * 60000 || H.snaps.length <= 1) { savedAt = now; store.save(HF, H); }
+  if (now - savedAt > 30 * 60000 || H.snaps.length <= 1) { savedAt = now; store.save.safe(HF, H); }
 }
 async function snapshot() {
+  if (!sources().length) { stopTimer(); return; }
   const urls = C.METRICS_URLS;
-  try { const v = await fetchMetrics(); if (urls !== C.METRICS_URLS) return; mc = { t: Date.now(), v }; record(v); } catch (e) { console.error('metrics snapshot:', e.message); }
+  try {
+    const v = await fetchMetrics();
+    if (urls !== C.METRICS_URLS) return;
+    if (!sources().length) { stopTimer(); return; }
+    mc = { t: Date.now(), v }; record(v);
+  } catch (e) { console.error('metrics snapshot:', e.message); }
 }
 /** METRICS_URLS changed in Settings: drop the values of the previous sources, take a first snapshot of the new ones now. */
 function changed() {
+  const next = sources();
+  const nextMap = new Map(next.map(s => [s.name, s.url]));
+  let dropped = false;
+  for (const s of srcsSeen) {
+    if (!nextMap.has(s.name) || nextMap.get(s.name) !== s.url) if (dropSource(s.name)) dropped = true;
+  }
+  // Sources disparues pendant un redémarrage (présentes dans l'historique mais plus dans la config) :
+  // on retire aussi leurs séries.
+  for (const k of H.keys) {
+    const i = typeof k === 'string' ? k.indexOf('\u0001') : -1;
+    if (i <= 0) continue;
+    const name = k.slice(0, i);
+    if (!nextMap.has(name) && dropSource(name)) dropped = true;
+  }
+  srcsSeen = next;
   mc = null; minflight = null;
-  if (!sources().length) return;
-  if (timer) snapshot(); else start(0);
+  stopTimer();
+  if (dropped) store.save.safe(HF, H);
+  if (!next.length) return;
+  start(0);
 }
-let timer = null;
-function start(delay = 20000) { if (timer || !sources().length) return; setTimeout(snapshot, delay).unref(); timer = setInterval(snapshot, SNAP_MS); timer.unref(); }
+let timer = null, initT = null;
+function stopTimer() {
+  if (initT) { clearTimeout(initT); initT = null; }
+  if (timer) { clearInterval(timer); timer = null; }
+}
+function start(delay = 20000) {
+  if (!sources().length) { stopTimer(); return; }
+  if (timer || initT) return;
+  initT = setTimeout(() => { initT = null; snapshot().catch(e => console.error('metrics:', e.message)); }, delay);
+  initT.unref?.();
+  timer = setInterval(() => { snapshot().catch(e => console.error('metrics:', e.message)); }, SNAP_MS);
+  timer.unref?.();
+}
 const save = () => store.save(HF, H);
 
 /** Métriques ramenées aux « hours » dernières heures (0 = cumul depuis le démarrage de CrowdSec). */
@@ -140,7 +220,7 @@ async function getMetricsWindow(hours, now = Date.now()) {
   // Snapshot closest to the start of the period (5 min accuracy over 2 h, 1 h over 50 h, 1 day beyond), among those
   // that already knew this source: a source added yesterday must not count months of traffic in "24 h".
   const baseOf = src => {
-    const idx = []; H.keys.forEach((k, i) => { if (k.startsWith(src.name + '\u0001')) idx.push(i); });
+    const idx = []; H.keys.forEach((k, i) => { if (typeof k === 'string' && k.startsWith(src.name + '\u0001')) idx.push(i); });
     let base = null;
     for (const s of H.snaps) if ((!base || Math.abs(s.t - target) < Math.abs(base.t - target)) && idx.some(i => s.a[i] != null)) base = s;
     // No snapshot that old, but CrowdSec itself started after the period did: its raw counters are the exact value since then.
@@ -168,4 +248,4 @@ async function getMetricsWindow(hours, now = Date.now()) {
   return { win: { hours, since, partial }, sources: out };
 }
 
-module.exports = { getMetrics, getMetricsWindow, start, changed, parseSources, save, _test: { record, get H() { return H; } } };
+module.exports = { getMetrics, getMetricsWindow, start, stop: stopTimer, changed, parseSources, save, _test: { record, get H() { return H; }, dropSource, parseProm } };
