@@ -94,7 +94,7 @@ Object.assign(I18N.EN, {
   'Scénarios en simulation': 'Scenarios in simulation', 'Exclusions (jamais simulés)': 'Exclusions (never simulated)', 'Aucun': 'None',
   'Retirer de la simulation ?': 'Remove from simulation?', 'Retirer des exclusions ?': 'Remove from exclusions?', 'Ajouter un scénario': 'Add a scenario', 'Ajouter à la simulation': 'Add to simulation', 'Exclure de la simulation': 'Exclude from simulation', 'Ajouter à la simulation ?': 'Add to simulation?', 'Exclure de la simulation ?': 'Exclude from simulation?',
   'nom du scénario (ex : crowdsecurity/ssh-bf)': 'scenario name (e.g. crowdsecurity/ssh-bf)', 'Nom de scénario invalide': 'Invalid scenario name',
-  'Console CrowdSec': 'CrowdSec Console', 'Inscription': 'Enrolment', 'Inscrit à la Console': 'Enrolled in the Console', 'Non inscrit': 'Not enrolled', 'État inconnu': 'Unknown status',
+  'Console CrowdSec': 'CrowdSec Console', 'Inscription': 'Enrolment', 'Inscrit à la Console': 'Enrolled in the Console', 'Non inscrit': 'Not enrolled', 'État inconnu': 'Unknown status', 'État de la Console indisponible.': 'Console status unavailable.',
   'Pour inscrire ce moteur : cscli console enroll <clé> (clé fournie sur app.crowdsec.net).': 'To enrol this engine: cscli console enroll <key> (key from app.crowdsec.net).',
   'Options de partage': 'Sharing options', 'Option': 'Option',
   'Partage les alertes des scénarios personnalisés (absents du hub).': 'Shares alerts from custom scenarios (not from the hub).',
@@ -514,10 +514,18 @@ function hubActs(i) {
 async function hubOp(op, type, name, btn) {
   const T_ = { install: ['Installer cet élément ?', 'Installer', 'Élément installé'], upgrade: ['Mettre à niveau cet élément ?', 'Mettre à niveau', 'Élément mis à niveau'], remove: ['Désinstaller cet élément ?', 'Désinstaller', 'Élément désinstallé'] }[op];
   if (!T_) return;
+  // confirmDlg replaces the modal: remember the parent drawer so it can be restored after cancel / failure / install.
+  const fromDrawer = $('#egDrawer')?.dataset.n === name;
   const body = op === 'remove' && type === 'collections' ? esc(t('Désinstaller une collection retire aussi ses dépendances qui ne sont plus utilisées.')) : '';
-  if (!await C.confirmDlg({ title: t(T_[0]), body, target: [[t('Type'), t(TYPE_LBL[type] || type)], [t('Élément'), name]], ok: t(T_[1]), danger: op === 'remove' })) return;
+  if (!await C.confirmDlg({ title: t(T_[0]), body, target: [[t('Type'), t(TYPE_LBL[type] || type)], [t('Élément'), name]], ok: t(T_[1]), danger: op === 'remove' })) {
+    if (fromDrawer) hubItem(type, name);
+    return;
+  }
   const r = await write('/api/hub', { op, type, name }, { btn, ok: `${t(T_[2])} : ${name}` });
-  if (r) { showOut(r.output, `${t(T_[1])} ${name}`); afterHubWrite(); if ($('#egDrawer')) C.closeModal(); }
+  if (r) { showOut(r.output, `${t(T_[1])} ${name}`); afterHubWrite(); }
+  else invalidate('hub', 'sim');
+  // After a successful removal the item no longer exists: keep the drawer closed (as before).
+  if (fromDrawer && (!r || op !== 'remove')) hubItem(type, name);
 }
 async function hubGlobal(op, btn) {
   const upd = (LD.hub.data?.v?.items || []).filter(FILT.upd).length;
@@ -527,6 +535,7 @@ async function hubGlobal(op, btn) {
   if (!ok) return;
   const r = await write('/api/hub', { op }, { btn, ok: t(op === 'update' ? 'Index du hub mis à jour' : 'Éléments mis à niveau') });
   if (r) { showOut(r.output, op === 'update' ? 'cscli hub update' : 'cscli hub upgrade'); afterHubWrite(); }
+  else invalidate('hub', 'sim');
 }
 function afterHubWrite() { hubForce = true; refreshViews(['hub', 'sim']); }
 /** Sortie cscli de la dernière opération (repliable, annoncée). */
@@ -677,10 +686,13 @@ async function scnSimToggle(name, on, input) {
   if (input) input.disabled = true;
   const r = await write('/api/simulation', { op: on ? 'enable' : 'disable', scenario: name }, { ok: `${t(on ? 'Simulation activée' : 'Simulation désactivée')} : ${name}` });
   if (input?.isConnected) { input.disabled = false; if (!r) input.checked = !on; }
-  if (r) {
-    refreshViews(['sim']);
-    if (fromSheet) { try { const v = await shared('sim', '/api/simulation'); if (LD.scn.data) LD.scn.data.s = { v }; } catch {} scnSheet(name); }
+  if (!r) {
+    invalidate('sim');
+    if (fromSheet) scnSheet(name);                    // write failed: reopen the scenario sheet
+    return;
   }
+  refreshViews(['sim']);
+  if (fromSheet) { try { const v = await shared('sim', '/api/simulation'); if (LD.scn.data) LD.scn.data.s = { v }; } catch {} scnSheet(name); }
 }
 /* Fiche d'un scénario. */
 function scnSheet(name) {
@@ -752,13 +764,17 @@ function renderSim(L) {
       <datalist id="egSimDl">${scenNames.map(n => `<option value="${esc(n)}"></option>`).join('')}</datalist>
       <button class="on" type="submit">${t(S.global ? 'Exclure de la simulation' : 'Ajouter à la simulation')}</button></form>
   </div>`;
-  const enr = CO?.enrolled;
+  // Console 1.6/1.7/1.8 : contrat normalisé {enrolled, options}. Booléen strict uniquement : null/absent = état inconnu.
+  const enr = typeof CO?.enrolled === 'boolean' ? CO.enrolled : null;
+  const opts = CO && CO.options && typeof CO.options === 'object' ? CO.options : {};
+  // console_management est déprécié sur CrowdSec 1.8 : ne l'affiche que s'il est encore fourni par le backend.
+  const conOpts = OPTS.filter(([k]) => k !== 'console_management' || k in opts);
   const conCard = c.e ? `<div class="c">${errCard(c.e, t('Console CrowdSec'), 'sim')}</div>` : `<div class="c">
     <div class="card-head"><h3>${IC.cloud} ${t('Console CrowdSec')}</h3>
       <span class="ml-auto eg-pill ${enr === true ? 'ok' : enr === false ? 'off' : 'unknown'}"><i></i>${t(enr === true ? 'Inscrit à la Console' : enr === false ? 'Non inscrit' : 'État inconnu')}</span></div>
-    ${enr === true ? '' : `<p class="help" style="margin-top:0">${esc(t('Pour inscrire ce moteur : cscli console enroll <clé> (clé fournie sur app.crowdsec.net).'))} <a href="https://app.crowdsec.net/" target="_blank" rel="noopener noreferrer">app.crowdsec.net ${IC.ext}</a></p>`}
+    ${enr === true ? '' : enr === false ? `<p class="help" style="margin-top:0">${esc(t('Pour inscrire ce moteur : cscli console enroll <clé> (clé fournie sur app.crowdsec.net).'))} <a href="https://app.crowdsec.net/" target="_blank" rel="noopener noreferrer">app.crowdsec.net ${IC.ext}</a></p>` : `<p class="help" style="margin-top:0">${esc(t('État de la Console indisponible.'))}</p>`}
     <h4 class="eg-h4">${t('Options de partage')}</h4>
-    <ul class="eg-opts">${OPTS.map(([k, l, d]) => { const v = CO?.options?.[k]; return `<li><div class="eg-opt-txt"><b>${t(l)}</b> <code>${esc(k)}</code><p>${t(d)}</p></div>
+    <ul class="eg-opts">${conOpts.map(([k, l, d]) => { const raw = opts[k], v = typeof raw === 'boolean' ? raw : null; return `<li><div class="eg-opt-txt"><b>${t(l)}</b> <code>${esc(k)}</code><p>${t(d)}</p></div>
       ${v == null ? `<span class="eg-pill unknown"><i></i>${t('inconnu')}</span>` : `<label class="eg-switch w"><input type="checkbox" role="switch" data-egsw="console" data-opt="${esc(k)}" ${v ? 'checked' : ''} aria-label="${t(l)}"><span class="eg-sw-track"></span><span class="eg-sw-lbl">${t(v ? 'activée' : 'désactivée')}</span></label><span class="eg-ro-only eg-pill ${v ? 'ok' : 'off'}"><i></i>${t(v ? 'activée' : 'désactivée')}</span>`}</li>`; }).join('')}</ul>
   </div>`;
   el.innerHTML = `<div class="grid eg-simgrid">${simCard}${conCard}</div>`;
@@ -771,11 +787,13 @@ async function simGlobal(on, input) {
   const r = await write('/api/simulation', { op: on ? 'enable' : 'disable', global: true }, { ok: t(on ? 'Simulation globale activée' : 'Simulation globale désactivée') });
   if (input.isConnected) { input.disabled = false; if (!r) input.checked = !on; }
   if (r) refreshViews(['sim']);
+  else invalidate('sim');
 }
 async function simRemove(op, name, btn) {
   const exc = op === 'enable';
   if (!await C.confirmDlg({ title: t(exc ? 'Retirer des exclusions ?' : 'Retirer de la simulation ?'), target: [[t('Scénario'), name]], ok: t('Retirer'), danger: true })) return;
   if (await write('/api/simulation', { op, scenario: name }, { btn, ok: `${t('Action effectuée')} : ${name}` })) refreshViews(['sim']);
+  else invalidate('sim');
 }
 async function simAdd(name, btn) {
   if (!HUBNAME_RE.test(name) || name.length > 128) { C.toast(t('Nom de scénario invalide'), 'err'); return; }
@@ -783,6 +801,7 @@ async function simAdd(name, btn) {
   const op = glob ? 'disable' : 'enable';
   if (!await C.confirmDlg({ title: t(glob ? 'Exclure de la simulation ?' : 'Ajouter à la simulation ?'), body: glob ? '' : esc(t('En simulation, les alertes sont créées mais aucune décision n\'est appliquée par les bouncers.')), target: [[t('Scénario'), name]], ok: t(glob ? 'Exclure de la simulation' : 'Ajouter à la simulation') })) return;
   if (await write('/api/simulation', { op, scenario: name }, { btn, ok: `${t('Action effectuée')} : ${name}` })) refreshViews(['sim']);
+  else invalidate('sim');
 }
 async function consoleToggle(opt, on, input) {
   const o = OPTS.find(x => x[0] === opt); if (!o) return;
@@ -791,7 +810,8 @@ async function consoleToggle(opt, on, input) {
   input.disabled = true;
   const r = await write('/api/console', { op: on ? 'enable' : 'disable', option: opt }, { ok: `${t(on ? 'Option activée' : 'Option désactivée')} : ${opt}` });
   if (input.isConnected) { input.disabled = false; if (!r) input.checked = !on; }
-  if (r) refreshViews(['console']);
+  if (r) refreshViews(['console', 'sim']);
+  else invalidate('console');
 }
 
 /* =====================================================================
@@ -857,5 +877,12 @@ document.addEventListener('submit', e => {
   if (e.target.id !== 'egSimAdd') return;
   e.preventDefault();
   const v = $('#egSimIn').value.trim(); if (v) simAdd(v, e.submitter);
+});
+
+/* Changement de connexion (LAPI, conteneur, métriques) : purge des caches partagés et des loaders. */
+if (typeof C.onConnectionChanged === 'function') C.onConnectionChanged(() => {
+  for (const k of Object.keys(SH)) if (SH[k]) { SH[k].at = 0; SH[k].p = null; }
+  for (const k of Object.keys(LD)) if (LD[k]) { LD[k].at = 0; LD[k].p = null; }
+  if (VIEWS.includes(C.tab)) C.ensure(C.tab, true);
 });
 })();

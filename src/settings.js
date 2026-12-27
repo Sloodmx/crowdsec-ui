@@ -46,6 +46,9 @@ function cleanOpts(o) {
 const filters = view => (view === undefined || view === null || view === '' ? settings.filters : settings.filters.filter(f => f.view === viewOf(view)));
 
 async function saveFilter(b) {
+  if (!b || typeof b !== 'object' || Array.isArray(b)) throw bad('Filtre invalide');
+  if (b.name !== undefined && typeof b.name !== 'string') throw bad('Nom du filtre invalide');
+  if (b.q !== undefined && typeof b.q !== 'string') throw bad('Filtre invalide');
   const view = viewOf(b.view);
   const name = cleanText(b.name, 60), q = cleanText(b.q, 500), opts = cleanOpts(b.opts);
   if (!name || (!q && !Object.keys(opts).length)) throw bad('Nom et filtre requis');
@@ -62,6 +65,8 @@ async function saveFilter(b) {
 }
 
 async function deleteFilter(name, view) {
+  if (typeof name !== 'string' || !cleanText(name, 60)) throw bad('Nom du filtre requis');
+  name = cleanText(name, 60);
   view = viewOf(view);
   settings.filters = settings.filters.filter(f => !(f.view === view && f.name === name));
   await store.save(FILE, settings);

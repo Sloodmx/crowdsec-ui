@@ -49,18 +49,22 @@
   };
   $('#pass').addEventListener('keyup', e => { $('#capsHint').hidden = !(e.getModifierState && e.getModifierState('CapsLock')); });
 
-  /** Local redirect only (no open redirect). */
-  const next = (() => {
-    const n = new URLSearchParams(location.search).get('next') || '/';
+  /** Local redirect only: the URL is validated after normalization (no open redirect). */
+  function safeNext(n, origin, hash) {
     let ok = '/';
     try {
-      // L'URL est résolue par le navigateur lui-même : « /\evil », « /<TAB>/evil » ou « //evil » changent d'origine et sont refusées.
-      const u = new URL(n, location.origin);
-      if (u.origin === location.origin && /^\/(?![\/\\])/.test(n) && !/[\x00-\x20\\]/.test(n) && !u.pathname.startsWith('/login')) ok = u.pathname + u.search + u.hash;
+      // « /..//evil », « /%2e%2e//evil », « /a/..//evil » normalize to pathname « //evil »: validate the normalized URL, not the raw string.
+      const u = new URL(n, origin);
+      const norm = u.pathname;
+      if (u.origin === origin && norm.startsWith('/') && !norm.startsWith('//') && !/[\x00-\x20\\]/.test(norm) && !norm.startsWith('/login')) {
+        ok = u.pathname + u.search + u.hash;
+        if (new URL(ok, origin).origin !== origin) ok = '/';
+      }
     } catch {}
     // Le fragment (#vue?filtre) d'un lien partagé est conservé par le navigateur lors de la redirection vers /login.
-    return ok.includes('#') || !/^#[a-z][\w-]*(\?.*)?$/.test(location.hash) ? ok : ok + location.hash;
-  })();
+    return ok.includes('#') || !/^#[a-z][\w-]*(\?.*)?$/.test(hash || '') ? ok : ok + hash;
+  }
+  const next = safeNext(new URLSearchParams(location.search).get('next') || '/', location.origin, location.hash);
 
   $('#loginForm').addEventListener('submit', async e => {
     e.preventDefault();

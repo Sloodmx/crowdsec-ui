@@ -117,7 +117,7 @@ These pages run `cscli` inside the CrowdSec container, so they need the Docker s
 
 ### Automation
 
-- **Blocklist import:** 37 built-in public feeds (Spamhaus DROP IPv4 and IPv6, Firehol, IPsum, Blocklist.de, AbuseIPDB, Emerging Threats, ThreatFox, C2 Intel Feeds, HaGeZi Threat Intelligence…) plus custom feeds and the optional AbuseIPDB direct API.
+- **Blocklist import:** 37 built-in public feeds (Spamhaus DROP IPv4 and IPv6, Firehol, IPsum, Blocklist.de, AbuseIPDB, Emerging Threats, ThreatFox, C2 Intel Feeds, HaGeZi Threat Intelligence…) plus custom feeds and the optional AbuseIPDB direct API. ThreatFox now requires a free `THREATFOX_API_KEY` (abuse.ch Auth-Key); without it that single feed is listed but left off and not downloaded. A failing feed is reported in the run summary and per-feed status.
   - **Protection levels:** *Minimal* (7 feeds: known criminal networks, botnets and C2 servers, almost no false positives), *Standard* (18 feeds, recommended: adds active attackers reported by several sources), *Strong* (24 feeds: adds AbuseIPDB, scanners, spam and HaGeZi Threat Intelligence) and *Maximum* (every feed, including the very large aggregations, Firehol level3 and Tor exit nodes; asks for confirmation). Feeds fully contained in another one (the Blocklist.de sub-lists, IPsum level4) and the stale Shodan list are left out of the levels but stay available. Each level shows its feed count, its false-positive risk and an estimate of its **unique** IPs (duplicates across lists removed) and of how many are not already banned by CrowdSec; the estimate downloads every list without importing anything, at most every 12 hours or on demand. Feeds can then be ticked or unticked one by one. The legacy presets (embedded, server, max) keep working.
   - **AbuseIPDB direct API:** add a free AbuseIPDB key (in the Blocklists page or `ABUSEIPDB_API_KEY`) to import AbuseIPDB's official blacklist, filtered by minimum confidence (default 90 %) and limited to 10,000 IPs on the free plan. The list is cached and downloaded every 6 hours by default (the free plan allows 5 downloads per day); on error the previous list is reused.
   - Feeds are de-duplicated, allowlists are respected, overly broad ranges are refused, and a dry-run mode is available.
@@ -246,9 +246,9 @@ All settings are environment variables. Only the LAPI credentials are mandatory.
 | `LAPI_BOUNCER_KEY` ⚙ | (none) | Optional bouncer key (`cscli bouncers add blocklist-import`). Used to skip IPs that are already banned during blocklist imports. |
 | `METRICS_URLS` ⚙ | (none) | `Name=URL;Name=URL` list of Prometheus endpoints. |
 | `LAPI_USER_AGENT` | `curl/8.23.0` | User-Agent sent to the LAPI (some proxies filter it). |
-| `AUTH_USER` / `AUTH_PASS` | (none) | Admin account for the login page (and HTTP Basic for scripts). If `AUTH_USER` is empty, the UI is unauthenticated. |
+| `AUTH_USER` / `AUTH_PASS` | (none) | Admin account for the login page (and HTTP Basic for scripts). If both are empty, the UI is unauthenticated (a startup warning is printed; set `ALLOWED_HOSTS`). Setting only one of the two makes the server answer `503` until both are set. |
 | `READONLY_USER` / `READONLY_PASS` | (none) | Optional read-only account. |
-| `READ_ONLY` | `false` | `true` disables every write action for everyone. |
+| `READ_ONLY` | `false` | `true` disables every write action for everyone, including background writes (DDNS sync, blocklist imports, DB purge, notifications and weekly reports). |
 | `CROWDSEC_CONTAINER` ⚙ | `crowdsec` | Name of the CrowdSec (LAPI) container used for `cscli`. |
 | `DOCKER_SOCKET` | `/var/run/docker.sock` | Path of the Docker socket inside the container. |
 | `DATA_DIR` | `/data` | Where state files are stored. |
@@ -256,6 +256,9 @@ All settings are environment variables. Only the LAPI credentials are mandatory.
 | `STATS_DAYS` ⚙ | `365` | Days of daily statistics to keep (long-term history, site history, weekly reports). |
 | `CTI_API_KEY` | (none) | CrowdSec CTI API key (can also be set in *Settings*). |
 | `ABUSEIPDB_API_KEY` | (none) | AbuseIPDB key for the direct blacklist API (can also be set in *Blocklists*). `ABUSEIPDB_API_KEY_FILE` reads it from a file (Docker secrets). |
+| `THREATFOX_API_KEY` | (none) | Free abuse.ch Auth-Key for the ThreatFox export feed (https://auth.abuse.ch/). Without it the ThreatFox feed is disabled. |
+| `CTI_URL` | `https://cti.api.crowdsec.net/v2/smoke/` | Base URL of the CrowdSec CTI API. |
+| `ABUSEIPDB_URL` | `https://api.abuseipdb.com/api/v2/blacklist` | Base URL of the AbuseIPDB blacklist API. |
 | `CTI_MONTHLY_LIMIT` | `120` | Maximum CTI lookups per month (Community key quota). |
 | `CTI_CACHE_DAYS` | `7` | How long a CTI result is reused without a new lookup. |
 | `TZ` | (UTC) | Time zone of the server, used for the weekly report schedule. |
@@ -343,10 +346,10 @@ Community decisions from CAPI are not listed (they are counted in the *Banned IP
 
 The LAPI returns every alert with *all* of its decisions, and there is no way to exclude imports in the query, so large imports make each LAPI call slow (especially on a Raspberry Pi). The UI keeps an always-warm server cache:
 
-- **Alerts** are loaded once at startup for everything the LAPI keeps. Every period (1 h to 30 d, or *All*) is a date filter on that copy, so switching periods is instant. New alerts are fetched incrementally every 10 s, and the whole set is reloaded every 10 minutes to pick up deletions.
+- **Alerts** are loaded once at startup for everything the LAPI keeps (paginated in time windows, so more than 5,000 alerts per scope are not silently dropped; if the LAPI cannot be paginated completely, an explicit error is raised instead of advancing the cursor). Every period (1 h to 30 d, or *All*) is a date filter on that copy, so switching periods is instant. New alerts are fetched incrementally every 10 s, and the whole set is reloaded every 10 minutes to pick up deletions.
 - **Active decisions** have their own cache, refreshed in the background every 30 s; a request never waits for it once it has been loaded.
 - **After an action** (ban, unban, deletion), the cache is patched immediately and resynchronized in the background instead of being wiped.
-- The page refreshes its data every 60 s (every 15 s while the world map is live). When nobody uses the UI for 30 minutes, background refreshes stop.
+- The page refreshes its data every 60 s (every 15 s while the world map is live). When nobody uses the UI for 30 minutes, background UI cache refreshes stop; hourly statistics collection and enabled notification rules continue (and are disabled by `READ_ONLY=true` when they would write or send).
 - JSON responses are gzip-compressed, and static assets are served from memory.
 
 The sidebar health panel shows how long the last full LAPI load took.
@@ -355,11 +358,11 @@ The sidebar health panel shows how long the last full LAPI load took.
 
 ## Security
 
-A full security audit was done for v2.2.0 and every major release since, the latest one for v3.11.0. See **[SECURITY.md](SECURITY.md)** for the threat model, the findings and their fixes, the accepted risks, a hardening checklist and how to report a vulnerability.
+Full security audits were done for v2.2.0 and every major release since (latest: v3.11.0 audit plus a follow-up review of v3.12.0). See **[SECURITY.md](SECURITY.md)** for the threat model, the findings and their fixes, the accepted risks, a hardening checklist and how to report a vulnerability.
 
 In short:
 
-- **Authentication:** the login page creates a session stored in an `HttpOnly`, `SameSite=Strict` cookie (`Secure` over HTTPS). Sessions end after 12 h of inactivity or 24 h, or last up to 30 days with *Remember me*. Credentials are compared in constant time. Login attempts are limited per client IP **and** per account: 20 failures lock them for 10 minutes, attempts still in progress count toward the limit, and a successful login only clears the counter of that account. Logins, logouts and failures are written to the audit log.
+- **Authentication:** the login page creates a session stored in an `HttpOnly`, `SameSite=Strict` cookie (`Secure` over HTTPS). Sessions end after 12 h of inactivity or 24 h; with *Remember me* they last up to 30 days. Credentials are compared in constant time. Login and Basic failures count per client IP (20 failures lock that IP for 10 minutes, attempts still in progress included) and per account: the account counter throttles wrong passwords without ever blocking a correct one, so a distributed attacker cannot lock the administrator out. A successful login only clears the counter of that account. Logins, logouts and failures are written to the audit log.
 - **Roles:** admin, or read-only (viewer account or `READ_ONLY=true`). Read-only users cannot change anything, cannot use CTI tokens, and never see secrets.
 - **Scripts:** API calls can authenticate with HTTP Basic (`curl -u user:pass`); the browser never shows the native login pop-up.
 - **CSRF protection:** every write request must carry the header `X-Requested-With: crowdsec-ui`. The UI sends it automatically. For scripts:
@@ -369,9 +372,9 @@ In short:
   ```
 - **Safe bans:** ranges broader than /8 (IPv4) or /32 (IPv6) are refused, and banning a range that contains your own IP needs an explicit confirmation (`"force": true` through the API).
 - **No third-party scripts:** D3 is bundled and TopoJSON is decoded by a small local module, so the Content-Security-Policy allows scripts from `'self'` only, with no inline handlers.
-- **Secrets:** the machine password, bouncer key, CTI key, notification tokens, custom header values and credentials inside metrics URLs are never returned to the browser, and are masked in logs and errors (`password: x`, `apiKey`, `X-Api-Key` and similar forms included). State files are written with mode `600`.
+- **Secrets:** the machine password, bouncer key, CTI key, notification tokens, custom header values and credentials/query secrets inside URLs are never returned to the browser, and are masked in logs and errors (`password: x`, `apiKey`, `X-Api-Key`, `Basic …` and similar forms included). Changing the LAPI origin in Settings requires re-entering the machine password and disables the previous bouncer key; changing a notification channel URL origin clears its stored token/headers unless re-entered. State files are written with mode `600`.
 - **Docker socket scope:** the UI only execs into, inspects or restarts the containers named in `CROWDSEC_CONTAINER`, `DB_CONTAINER` and `ALLOWED_CONTAINERS`. A container picked in *Settings* must be in that list, so a stolen admin session cannot use the socket against unrelated containers.
-- **Outbound requests:** the LAPI, metrics, blocklist feeds, notifications and the connection test never follow HTTP redirects, and cloud metadata addresses (including IPv4-mapped IPv6 forms) are refused.
+- **Outbound requests:** the LAPI, metrics, blocklist feeds, notifications, geolocation and the connection test never follow HTTP redirects, and cloud metadata addresses (including IPv4-mapped IPv6 and trailing-dot forms) are refused. URLs with embedded credentials (`http://user:pass@host/…`) are supported by converting them to a Basic Authorization header without logging or returning them.
 - **Container:** the provided `docker-compose.yml` runs with a read-only filesystem, `no-new-privileges` and no Linux capabilities.
 
 > Mounting the Docker socket gives the container root-equivalent access to the host. Only expose the UI to trusted users, and use `READ_ONLY=true` or a read-only account where writes are not needed.
@@ -387,11 +390,11 @@ All endpoints are under `/api` and require authentication: a session cookie (fro
 | POST | `/api/login` | `{user, pass, remember}`. Creates a session cookie (requires the `X-Requested-With` header). |
 | POST | `/api/logout` | Ends the current session. |
 | GET | `/api/me` | Current user, role (`admin` / `ro`) and authentication method. |
-| GET | `/api/health` | Status of LAPI, Docker, statistics, DDNS and blocklists. |
-| GET | `/api/data?hours=48&ext=0` | Alerts, active decisions and ban totals for a period (`hours=0` = all; `ext=1` includes external blocklists). |
+| GET | `/api/health` | Status of LAPI, Docker, statistics, DDNS, blocklists and DB purge (`ok`/`healthy` reflect LAPI + Docker). |
+| GET | `/api/data?hours=48&ext=0&fresh=0` | Alerts, active decisions and ban totals for a period (`hours=0` = all; `ext=1` includes external blocklists; `fresh=1` waits for a resync; response flags `alertsOk`/`decisionsOk`). |
 | GET | `/api/config[?refresh]` | Server position for the map. |
 | GET | `/api/ipinfo?ip=` | Active decisions and recent alerts for an IP or range. |
-| POST ✎ | `/api/ban` | `{ip, duration, type, reason}` |
+| POST ✎ | `/api/ban` | `{ip, duration, type, reason, force}` (`force:true` confirms a ban covering the requester's own IP) |
 | DELETE ✎ | `/api/unban?ip=` | Remove all decisions for an IP or range. |
 | DELETE ✎ | `/api/decision/:id` | Remove one decision. |
 | GET / DELETE ✎ | `/api/alert/:id` | Alert details (context, events, decisions), or delete the alert. |
@@ -407,7 +410,7 @@ All endpoints are under `/api` and require authentication: a session cookie (fro
 | GET / POST ✎ | `/api/cti/status` · `/api/cti/config` | CTI quota and cache; set the key, monthly limit or clear the cache. |
 | GET / POST ✎ | `/api/connection` | Connection settings (no secrets); `op`: `test` or `save` (`null` reverts a field to its environment variable). |
 | GET / POST ✎ / DELETE ✎ | `/api/filters[?view=]` | Saved views `{name, view, q, opts, isDefault}` for `alr`, `dec`, `map` and `hs`. |
-| GET / POST ✎ | `/api/engine/machines` | Log processors; operations `validate`, `delete`. |
+| GET / POST ✎ | `/api/engine/machines` | Log processors; operations `add` (returns the password once), `validate`, `delete`. |
 | GET / POST ✎ | `/api/engine/bouncers` | Remediation components; operations `add` (returns the API key once), `delete`. |
 | GET | `/api/engine/bouncers/usage` | Bouncer usage metrics (blocked / processed per origin). |
 | POST ✎ | `/api/engine/reload` | Restarts the CrowdSec container (also starts it if stopped) and waits until it is running. |
@@ -417,7 +420,7 @@ All endpoints are under `/api` and require authentication: a session cookie (fro
 | GET / POST ✎ | `/api/simulation` | Global and per-scenario simulation mode. |
 | GET / POST ✎ | `/api/console` | Console enrolment status and sharing options. |
 | GET / POST ✎ | `/api/notif` | Channels, rules and log; operations `addChannel`, `updateChannel`, `delChannel`, `addRule`, `delRule`, `toggle`, `test`, `clearLog`. |
-| GET / POST ✎ | `/api/blocklists` | Configuration and feed status; operations `cfg`, `toggle`, `addCustom`, `delCustom`, `run`, `purge`. |
+| GET / POST ✎ | `/api/blocklists` | Configuration and feed status; operations `cfg`, `toggle`, `addCustom`, `delCustom`, `run`, `purge`, `aipdb`, `estimate`. |
 | GET | `/api/metrics?hours=24` | Parsed Prometheus metrics from every metrics source; with `hours`, counters cover that period (`win.since` gives the snapshot used). |
 
 JSON responses are gzip-compressed when the client accepts it.
@@ -439,6 +442,7 @@ src/
   engine.js          machines, bouncers (incl. usage metrics), hub, simulation, console
   allowlists.js      allowlists and DDNS
   stats.js           hourly collection of daily statistics (long-term history)
+  dbflush.js         periodic purge of expired decisions in the CrowdSec PostgreSQL database
   report.js          weekly reports (build, schedule, delivery)
   cti.js             CrowdSec CTI lookups, cache and quota
   notify.js          notification channels, rules and log
@@ -477,10 +481,12 @@ Everything is stored in `DATA_DIR` (`./data` on the host by default):
 | `notif.json` | Notification channels (including secrets), rules and log |
 | `blocklists.json` | Blocklist configuration and per-feed status |
 | `blocklist-state.json` | Imported IPs and their expiry |
+| `blocklist-estimate.json` | Cached per-level estimates (unique IPs, not yet banned) |
+| `abuseipdb-api.json` | AbuseIPDB direct-API key (if set in the UI), options, cached list and daily call counter |
 | `settings.json` | Saved views |
-| `audit.log` | Audit trail (if `AUDIT_FILE` is set) |
+| `audit.log` | Audit trail (`0600`, if `AUDIT_FILE` is set) |
 
-Writes are atomic and serialized per file (mode `600`), and background jobs never overlap. On `SIGTERM` (for example `docker compose down`), pending writes are flushed before the process exits. Back up this folder to keep your history and settings.
+Writes are atomic and serialized per file (mode `600`), write failures are reported instead of being silently ignored, and background jobs never overlap. On `SIGTERM` (for example `docker compose down`), timers are stopped, the HTTP server is closed and pending writes (state and audit log) are flushed before the process exits. Back up this folder to keep your history and settings.
 
 ---
 
@@ -566,6 +572,7 @@ The container runs with `cap_drop: ALL`, so it can only write to a `./data` fold
 
 | Version | Highlights |
 |---|---|
+| Unreleased | Security and reliability audit fixes: secrets bound to LAPI/channel origins, read-only mode applied to background jobs, safe login redirect, LAPI pagination and invalid-response handling, LAPI `console`/Docker `exec` fixes, broken feeds (ThreatFox key, Binary Defense URL, Avastel threshold), metrics history purge on source change, DDNS/CTI/report/statistics fixes, frontend load race/localStorage/modals/accessibility, automated `node --test` suite |
 | 3.12.0 | Bug-fix release: LAPI cache, notifications, DDNS allowlists, blocklist renewal, weekly report, statistics and per-period metrics, filters and sorting. Interface: compact sidebar status, tables that fit the screen, stacked tables on phones, accessibility and contrast, complete English translation |
 | 3.11.0 | Security hardening: Docker actions limited to `ALLOWED_CONTAINERS`, outbound requests no longer follow redirects, per-account login lockout that also counts in-flight attempts, IPv4-mapped metadata URLs blocked, wider secret masking, `COOKIE_SECURE` option |
 | 3.10.3 | The refresh button waits for fresh LAPI data instead of returning the server cache |

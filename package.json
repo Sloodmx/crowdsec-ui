@@ -1,0 +1,12 @@
+{
+  "name": "crowdsec-ui",
+  "version": "3.12.0",
+  "private": true,
+  "description": "Lightweight self-hosted web dashboard for CrowdSec (zero npm dependencies)",
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

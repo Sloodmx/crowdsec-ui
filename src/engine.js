@@ -4,11 +4,12 @@
 const crypto = require('crypto');
 const C = require('./config');
 const docker = require('./docker');
-const { bad, withLock } = require('./util');
+const { bad, withLock, redact } = require('./util');
 
 const LOCK = 'cscli';
 const TYPES = ['collections', 'parsers', 'scenarios', 'postoverflows', 'contexts', 'appsec-configs', 'appsec-rules'];
-const CONSOLE_OPTIONS = ['custom', 'manual', 'tainted', 'context', 'console_management'];
+const CONSOLE_CORE = ['custom', 'manual', 'tainted', 'context'];
+const CONSOLE_OPTIONS = [...CONSOLE_CORE, 'console_management'];   // console_management : déprécié, inclus seulement s'il est présent dans la réponse
 const MNAME = /^[\w.@-]{1,128}$/;                           // machines et bouncers
 const HNAME = /^[\w.-]+\/[\w.-]+$|^[\w.-]+$/;               // éléments du hub (auteur/nom ou nom)
 const OUT_MAX = 4096;
@@ -34,7 +35,7 @@ function cliError(r) {
   let m = msgs.length ? msgs[msgs.length - 1] : (txt.match(/^Error:\s*(.+)$/m) || [])[1] || txt.split('\n').filter(Boolean).pop() || '';
   m = m.trim().slice(0, 500) || 'cscli code ' + r.exitCode;
   const status = /already exist/i.test(m) ? 409 : /not found|can't find|cannot find|doesn't exist|does not exist|unable to find|no such/i.test(m) ? 404 : 502;
-  return bad(m, status);
+  return bad(redact(m).slice(0, 500), status);
 }
 const unknownFlag = e => /unknown (flag|shorthand)|unknown command|invalid argument "?json/i.test(e.message);
 
@@ -151,7 +152,7 @@ function hubState(i) {
   let local = bool(pick(o, 'local', 'Local', 'is_local'));
   if (local === undefined || (!local && /\blocal\b/.test(s))) local = /\blocal\b/.test(s);
   const upFlag = bool(pick(o, 'up_to_date', 'upToDate', 'uptodate', 'UpToDate'));
-  const update = installed && !tainted && !local && (/update-available|outdated|update available/.test(s) || upFlag === false ||
+  const update = installed && !tainted && !local && upFlag !== true && (/update-available|outdated|update available/.test(s) || upFlag === false ||
     (!!version && !!localVersion && version !== localVersion && !/\?/.test(localVersion)));
   const status = !installed ? 'disabled' : tainted ? 'tainted' : local ? 'local' : update ? 'update-available' : 'enabled';
   return { status, installed, upToDate: installed && !update && !tainted, tainted, local, localVersion, version };
@@ -171,7 +172,7 @@ function cached(key, fn, ttl = 5000) {
   const c = memo.get(key);
   if (c && (c.p || Date.now() - c.at < ttl)) return c.p || Promise.resolve(c.v);
   const e = { at: 0, p: null };
-  e.p = fn().then(v => { e.v = v; e.at = Date.now(); e.p = null; return v; }, err => { memo.delete(key); throw err; });
+  e.p = fn().then(v => { e.v = v; e.at = Date.now(); e.p = null; return v; }, err => { if (memo.get(key) === e) memo.delete(key); throw err; });
   memo.set(key, e);
   return e.p;
 }
@@ -298,8 +299,7 @@ async function itemContent(j) {
   return undefined;
 }
 const strList = v => (Array.isArray(v) ? v.filter(x => typeof x === 'string' || typeof x === 'number').map(String).slice(0, 500) : []);
-async function hubItem(type, name) {
-  needType(type); needItem(name);
+async function hubItemNow(type, name) {
   let r;
   try { r = await runFirst([[type, 'inspect', name, '-o', 'json', '--no-metrics'], [type, 'inspect', name, '-o', 'json']]); } catch (e) {
     // Les versions récentes renvoient « can't find … » ; d'autres un message générique : 404 dans tous les cas d'élément absent.
@@ -323,6 +323,10 @@ async function hubItem(type, name) {
   if (content !== undefined) out.content = content;
   return out;
 }
+async function hubItem(type, name) {
+  needType(type); needItem(name);
+  return cached('hubItem:' + type + '/' + name, () => hubItemNow(type, name));
+}
 function hubOp(b) {
   const op = needOp(b.op, ['update', 'upgrade', 'install', 'remove']);
   let args;
@@ -335,7 +339,7 @@ function hubOp(b) {
   return locked(async () => {
     try {
       const r = await run(args, { timeout: 300000 });
-      if (op === 'remove' || (op === 'upgrade' && b.name)) needDone(r);
+      needDone(r);
       return { ok: 1, output: output(r), needsReload: op !== 'update' };
     } finally { hubCache = null; hubGen++; }
   });
@@ -355,9 +359,9 @@ function parseSimText(txt) {
     const l = logMsg(raw).trim();
     let m;
     if ((m = l.match(/global simulation\s*:\s*(enabled|disabled|true|false|on|off)/i))) { global = /enabled|true|on/i.test(m[1]); sect = null; continue; }
+    if (/^no scenario/i.test(l)) { sect = null; continue; }
     if (/scenarios? not in simulation mode/i.test(l)) { sect = exclusions; continue; }
     if (/scenarios? in simulation mode/i.test(l)) { sect = scenarios; continue; }
-    if (/^no scenario/i.test(l)) { sect = null; continue; }
     if (sect && (m = l.match(/^[-*•]\s*(\S+)/)) && okItem(m[1])) sect.push(m[1]);
   }
   if (global === null) return null;
@@ -374,9 +378,20 @@ function simFromJson(j) {
 }
 async function simulationNow() {
   const r = await docker.cscliJson(['simulation', 'status', '-o', 'json']);
-  let j;
-  try { j = simFromJson(parseJson(r.stdout)); } catch { j = null; }
-  const s = j || parseSimText(r.stdout + '\n' + r.stderr);
+  let j = null;
+  if (clean(r.stdout).trim()) { try { j = simFromJson(parseJson(r.stdout)); } catch { j = null; } }
+  if (j) return j;
+  let s = parseSimText(r.stdout + '\n' + r.stderr);
+  if (!s) {
+    // CrowdSec 1.6 peut renvoyer une sortie vide avec « -o json » : relancer sans l'option et lire le texte.
+    let fallbackErr = null;
+    try {
+      const r2 = await docker.cscliJson(['simulation', 'status']);
+      s = parseSimText((r2.stdout || '') + '\n' + (r2.stderr || ''));
+      if (!s && r2.exitCode !== 0) fallbackErr = cliError(r2);
+    } catch (e) { if (e.status === 503) throw e; fallbackErr = e; }
+    if (!s && fallbackErr) throw fallbackErr;
+  }
   if (s) return s;
   if (r.exitCode !== 0) throw cliError(r);
   throw bad('Sortie de cscli simulation status non reconnue', 502);
@@ -415,25 +430,44 @@ function parseConsoleText(txt) {
 }
 async function consoleStatusNow() {
   const r = await docker.cscliJson(['console', 'status', '-o', 'json']);
-  let src = null;
+  let src = null, flat = null;
   try {
     const j = parseJson(r.stdout);
     if (j && typeof j === 'object' && !Array.isArray(j)) src = j;
-    else if (Array.isArray(j)) { src = {}; for (const x of j) if (x && typeof x === 'object') src[x.name ?? x.option] = x.enabled ?? x.activated ?? x.value; }
+    else if (Array.isArray(j)) {
+      flat = {};
+      for (const x of j) if (x && typeof x === 'object') flat[x.name ?? x.option] = x.enabled ?? x.activated ?? x.value;
+    }
   } catch {}
-  if (!src) {
-    src = parseConsoleText(r.stdout + '\n' + r.stderr);
-    if (!Object.keys(src).length && r.exitCode !== 0) throw cliError(r);
+  let fromText = false;
+  if (!src && !flat) {
+    flat = parseConsoleText(r.stdout + '\n' + r.stderr);
+    fromText = true;
+    if (!Object.keys(flat).length && r.exitCode !== 0) throw cliError(r);
   }
+  // CrowdSec 1.8+ : { sharing_options: {...}, console: { registered, authenticated, enrolled, ... } }.
+  // Ancien format plat : { custom, manual, tainted, context, enrolled, ... }.
+  const raw = src || {};
+  const nestedConsole = raw.console && typeof raw.console === 'object' && !Array.isArray(raw.console) ? raw.console : null;
+  const optSrc = raw.sharing_options && typeof raw.sharing_options === 'object' && !Array.isArray(raw.sharing_options)
+    ? raw.sharing_options : (flat || raw);
   const options = {};
-  for (const k of CONSOLE_OPTIONS) { const v = bool(src[k]); options[k] = v === undefined ? null : v; }
-  const e = bool(src.enrolled);
+  if (fromText) {
+    for (const k of CONSOLE_CORE) { const v = Object.prototype.hasOwnProperty.call(optSrc, k) ? bool(optSrc[k]) : undefined; options[k] = v === undefined ? null : v; }
+    if (Object.prototype.hasOwnProperty.call(optSrc, 'console_management')) { const v = bool(optSrc.console_management); options.console_management = v === undefined ? null : v; }
+  } else {
+    for (const k of CONSOLE_CORE) { const v = Object.prototype.hasOwnProperty.call(optSrc, k) ? bool(optSrc[k]) : undefined; options[k] = v === undefined ? null : v; }
+    if (Object.prototype.hasOwnProperty.call(optSrc, 'console_management')) { const v = bool(optSrc.console_management); options.console_management = v === undefined ? null : v; }
+  }
+  let e;
+  if (nestedConsole && Object.prototype.hasOwnProperty.call(nestedConsole, 'enrolled')) e = bool(nestedConsole.enrolled);
+  if (e === undefined && Object.prototype.hasOwnProperty.call(raw, 'enrolled')) e = bool(raw.enrolled);
   return { enrolled: e !== undefined ? e : await enrolled(), options };
 }
 function consoleOp(b) {
   const op = needOp(b.op, ['enable', 'disable']);
   if (!CONSOLE_OPTIONS.includes(b.option)) throw bad('Option de console invalide');
-  return locked(async () => ({ ok: 1, output: output(await run(['console', op, b.option])), needsReload: true }));
+  return locked(async () => ({ ok: 1, output: output(needDone(await run(['console', op, b.option]))), needsReload: true }));
 }
 
 const machines = () => cached('machines', machinesNow);
@@ -472,8 +506,10 @@ function normUsage(j) {
 const sumDropped = m => Object.entries(m).filter(([k]) => k.startsWith('dropped:')).reduce((s, [, v]) => s + v, 0);
 async function bouncerUsageNow() {
   const r = await docker.cscliJson(['metrics', 'show', 'bouncers', '-o', 'json'], { timeout: 30000 });
+  const rawMsg = clean((r.stderr || '') + '\n' + (r.stdout || ''));
+  if (/prometheus[\s\S]*(?:missing|disabled|not enabled)/i.test(rawMsg)) return { supported: false, usage: [], note: 'Prometheus désactivé dans CrowdSec' };
   if (r.exitCode !== 0) {
-    const msg = clean(r.stderr || r.stdout).trim();
+    const msg = rawMsg.trim();
     if (/unknown|invalid argument|accepts|no such/i.test(msg)) return { supported: false, usage: [], note: 'cscli trop ancien (CrowdSec ≥ 1.6 requis)' };
     throw cliError(r);
   }

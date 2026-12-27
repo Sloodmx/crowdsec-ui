@@ -226,9 +226,9 @@
           </div>
           <div class="c flush">
             <div class="tabs">
-              <div role="tablist" class="tablist" aria-label="Affichage">
-              <button type="button" role="tab" id="alrTabList" data-agv="0" aria-selected="true">Alertes <span class="tab-count" id="alrTabN"></span></button>
-              <button type="button" role="tab" id="alrTabIp" data-agv="1" aria-selected="false">Grouper par IP <span class="tab-count" id="alrTabIpN"></span></button>
+              <div role="tablist" class="tablist" id="alrTablist" aria-label="Affichage">
+              <button type="button" role="tab" id="alrTabList" data-agv="0" aria-selected="true" aria-controls="alrPanel" tabindex="0">Alertes <span class="tab-count" id="alrTabN"></span></button>
+              <button type="button" role="tab" id="alrTabIp" data-agv="1" aria-selected="false" aria-controls="alrPanel" tabindex="-1">Grouper par IP <span class="tab-count" id="alrTabIpN"></span></button>
               </div>
               <div class="tabs-tools">
                 <button class="xs red w hide" id="alrDelSel"><span data-ico="trash" aria-hidden="true"></span><span>Supprimer la sélection</span></button>
@@ -237,8 +237,10 @@
             </div>
             <div class="pop col-pop hide" id="alrColsPop" role="dialog" aria-label="Colonnes du tableau"></div>
             <label class="check sr-only"><input type="checkbox" id="ag" tabindex="-1" aria-hidden="true"> Grouper par IP</label>
-            <div class="tw tw-flush"><table id="at"></table></div>
-            <div id="atMore" class="pager pager-pad"></div>
+            <div id="alrPanel" role="tabpanel" aria-labelledby="alrTabList">
+              <div class="tw tw-flush"><table id="at"></table></div>
+              <div id="atMore" class="pager pager-pad"></div>
+            </div>
           </div>
         </div>
       </div>

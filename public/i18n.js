@@ -152,6 +152,22 @@
     'Appliqués immédiatement, sans rechargement.': 'Applied immediately, no reload.',
     'Interface, position du serveur, réputation CTI et connexion à CrowdSec.': 'Interface, server location, CTI reputation and CrowdSec connection.',
     'ex : 7d': 'e.g. 7d', 'ex : 60': 'e.g. 60', 'ex : 50': 'e.g. 50', 'Seuil (alertes ou sec.)': 'Threshold (alerts or sec.)',
+    // v3.12 : erreurs LAPI partielles, états provisoires, délais, pluriels, répond
+    'Requête annulée': 'Request cancelled',
+    'Délai dépassé (voir les logs du conteneur)': 'Timed out (see container logs)',
+    'Données LAPI partielles : alertes/décisions indisponibles': 'Partial LAPI data: alerts/decisions unavailable',
+    'Décisions indisponibles': 'Decisions unavailable',
+    'Décisions externes masquées': 'External decisions hidden',
+    'Alertes indisponibles': 'Alerts unavailable',
+    'Réessayer': 'Retry',
+    'en cours': 'in progress',
+    'alerte supprimée': 'alert deleted', 'alertes supprimées': 'alerts deleted',
+    'jour': 'day',
+    '{n} événement a déclenché {s} depuis {ip}': '{n} event matched {s} from {ip}',
+    'Alternative accessible : tableau des attaques ci-dessous.': 'Accessible alternative: attack table below.',
+    'Mot de passe à ressaisir': 'Password to re-enter',
+    'Clé bouncer à ressaisir': 'Bouncer key to re-enter',
+    'Valeur masquée : ressaisis-la complètement': 'Masked value: re-enter it in full',
   };
 
   // Anglais par défaut ; le français reste disponible et mémorisé dans le navigateur.
