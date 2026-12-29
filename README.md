@@ -601,3 +601,5 @@ Released under the [MIT License](LICENSE).
 - Map data from [world-atlas](https://github.com/topojson/world-atlas) (Natural Earth, public domain), loaded at runtime.
 - Flag images from [flagcdn.com](https://flagcdn.com).
 - Not affiliated with CrowdSec. CrowdSec is a trademark of its respective owner.
+
+Thanks to [akelge](https://github.com/akelge) for the work on the upcoming Kubernetes backend ([#34](https://github.com/Sloodmx/crowdsec-ui/pull/34)) and PostgreSQL/MySQL/MariaDB support, and for the busybox security fix ([#40](https://github.com/Sloodmx/crowdsec-ui/pull/40)).
