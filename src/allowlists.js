@@ -5,6 +5,7 @@ const dns = require('dns').promises;
 const C = require('./config');
 const store = require('./store');
 const docker = require('./docker');
+const cloudflare = require('./cloudflare');
 const { lapi, lapiDelete, clearCache } = require('./lapi');
 const { bad, parseCidr, canonIp, NAME, DOM, validDuration, cliText, withLock, singleFlight, isTooBroad, isIpOrCidr, redact } = require('./util');
 
@@ -230,6 +231,39 @@ function add(input) {
   });
 }
 
+/**
+ * Adds the missing Cloudflare ranges to the « cloudflare » allowlist (created if needed, an existing « Cloudflare » is reused),
+ * then lifts the bans that touch them: an allowlist does not cover decisions already in place on every CrowdSec version.
+ * Can be run again at any time. Entries are never removed.
+ */
+async function addCloudflare() {
+  const { ranges, source } = await cloudflare.getRanges();
+  return withLock(LOCK, async () => {
+    const lists = (await getAL(true)).lists.filter(l => typeof l.name === 'string' && l.name.toLowerCase() === 'cloudflare');
+    const cur = lists.find(l => l.name === 'cloudflare') || lists[0];
+    const list = cur ? cur.name : 'cloudflare';
+    const have = new Set((cur ? cur.items : []).map(i => cloudflare.canonCidr(i.value)));
+    const missing = ranges.filter(r => !have.has(r));
+    if (!cur) await docker.cscli(['allowlists', 'create', list, '-d', 'Cloudflare edge ranges']);
+    try { if (missing.length) await docker.cscli(['allowlists', 'add', list, ...missing, '-d', 'Cloudflare']); }
+    finally { clearCache(); }
+    let unbanErrors = 0;
+    for (const r of ranges) {
+      try {
+        // « range= » alone matches the decisions containing the range, « contains=false » those inside it (single edge IPs).
+        const q = '/v1/decisions?range=' + encodeURIComponent(r);
+        await lapiDelete(q, ['decisions', 'delete', '--range', r]);
+        await lapiDelete(q + '&contains=false', ['decisions', 'delete', '--range', r, '--contained']);
+      } catch (x) {
+        unbanErrors++;
+        console.error(`cloudflare: decisions not lifted for ${r}: ${redact(x?.message || String(x)).slice(0, 200)}`);
+      }
+    }
+    clearCache();
+    return { ok: 1, list, added: missing.length, total: ranges.length, source, unbanErrors };
+  });
+}
+
 /** Vrai si l'IP résolue est couverte par la valeur retirée (égalité canonique ou plage CIDR). */
 function coversValue(value, ip) {
   const c = canonIp(ip);
@@ -318,4 +352,4 @@ function start() {
   }, 5000).unref?.();
 }
 
-module.exports = { getAL, add, remove, create, deleteList, ddnsDelete, syncAll, start, health, check: q => lapi('/v1/allowlists/check/' + encodeURIComponent(q)) };
+module.exports = { getAL, add, addCloudflare, remove, create, deleteList, ddnsDelete, syncAll, start, health, check: q => lapi('/v1/allowlists/check/' + encodeURIComponent(q)) };

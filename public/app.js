@@ -2094,6 +2094,22 @@ LOADERS.al = { ttl: 30000, errorTarget: '#alc', fetch: signal => api('GET', '/ap
 } };
 const alAct = async (fn, btn) => { if (btn) btn.disabled = true; try { await fn(); toast(t('Action effectuée')); ensure('al', true); load(); } catch (e) { fail(e); } finally { if (btn) btn.disabled = false; } };
 $('#alb').onclick = e => alAct(async () => { await api('POST', '/api/allowlists/add', { list: $('#als').value, value: $('#alv').value.trim(), description: $('#ald').value, expiration: $('#ale').value.trim() }); $('#alv').value = ''; }, e.currentTarget);
+$('#alcf').onclick = async e => {
+  const btn = e.currentTarget;
+  if (!await confirmDlg({
+    title: t('Autoriser les IP de Cloudflare ?'),
+    body: esc(t('Les plages officielles IPv4 et IPv6 sont ajoutées à la liste « cloudflare » et les bans qui les touchent sont levés.')) +
+      '<br><br><b>' + esc(t('À vérifier avant :')) + '</b> ' + esc(t('ton bouncer et tes logs doivent voir la vraie IP du visiteur (CF-Connecting-IP ou X-Forwarded-For), pas celle de Cloudflare. Sinon, CrowdSec ne bloquera plus personne sur ces sites.')),
+    ok: t('Autoriser'),
+  })) return;
+  btn.disabled = true;
+  try {
+    const r = await api('POST', '/api/allowlists/cloudflare', undefined, { timeout: 300000 });
+    toast(`${r.list} : ${r.added ? `${r.added} ${t('plages ajoutées')}` : t('déjà à jour')} (${r.total})${r.source === 'bundled' ? ' · ' + t('liste intégrée, Cloudflare injoignable') : ''}`);
+    if (r.unbanErrors) toast(t('Certains bans n\'ont pas pu être levés (voir les logs du conteneur)'), 'err');
+  } catch (x) { fail(x); }
+  finally { btn.disabled = false; ensure('al', true); load(); }
+};
 $('#alnb').onclick = e => alAct(() => api('POST', '/api/allowlists/create', { name: $('#aln').value.trim(), description: $('#alnd').value }), e.currentTarget);
 $('#dds').onclick = e => alAct(() => api('POST', '/api/ddns/sync'), e.currentTarget);
 $('#alkb').onclick = async () => {
