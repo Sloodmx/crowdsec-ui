@@ -113,6 +113,7 @@ These pages run `cscli` inside the CrowdSec container, so they need the Docker s
 - **IP details:** active decisions covering the IP, recent alerts, country, AS and range, CrowdSec CTI reputation, and a copy button that also works over plain HTTP.
 - **One-click unban** and decision / alert deletion, always behind a confirmation. If the LAPI refuses a deletion from the UI's IP (`403 access forbidden`), the same action runs with `cscli` inside the CrowdSec container.
 - **Allowlists:** create or delete lists, add or remove IPs and CIDR ranges with an optional expiry, and check whether an IP is allowlisted. Adding an IP also lifts its existing bans; deleting a list also stops the DDNS tracking that fed it.
+- **Cloudflare IPs in one click:** adds the official Cloudflare IPv4 and IPv6 ranges to a `cloudflare` allowlist and lifts bans touching them, so an imported blocklist cannot block your proxied sites. Use it only if your bouncer and your logs see the real visitor IP; otherwise CrowdSec stops blocking anyone on those sites. Ranges come from `api.cloudflare.com` (a bundled copy is used if it is unreachable). Click again to add new ranges; nothing is removed.
 - **Dynamic DNS:** add a domain name; its A and AAAA records are re-resolved on a schedule and the allowlist is kept in sync (handy for a home IP that changes).
 
 ### Automation
@@ -374,7 +375,7 @@ In short:
 - **No third-party scripts:** D3 is bundled and TopoJSON is decoded by a small local module, so the Content-Security-Policy allows scripts from `'self'` only, with no inline handlers.
 - **Secrets:** the machine password, bouncer key, CTI key, notification tokens, custom header values and credentials/query secrets inside URLs are never returned to the browser, and are masked in logs and errors (`password: x`, `apiKey`, `X-Api-Key`, `Basic …` and similar forms included). Changing the LAPI origin in Settings requires re-entering the machine password and disables the previous bouncer key; changing a notification channel URL origin clears its stored token/headers unless re-entered. State files are written with mode `600`.
 - **Docker socket scope:** the UI only execs into, inspects or restarts the containers named in `CROWDSEC_CONTAINER`, `DB_CONTAINER` and `ALLOWED_CONTAINERS`. A container picked in *Settings* must be in that list, so a stolen admin session cannot use the socket against unrelated containers.
-- **Outbound requests:** the LAPI, metrics, blocklist feeds, notifications, geolocation and the connection test never follow HTTP redirects, and cloud metadata addresses (including IPv4-mapped IPv6 and trailing-dot forms) are refused. URLs with embedded credentials (`http://user:pass@host/…`) are supported by converting them to a Basic Authorization header without logging or returning them.
+- **Outbound requests:** the LAPI, metrics, blocklist feeds, notifications, geolocation, Cloudflare ranges and the connection test never follow HTTP redirects, and cloud metadata addresses (including IPv4-mapped IPv6 and trailing-dot forms) are refused. URLs with embedded credentials (`http://user:pass@host/…`) are supported by converting them to a Basic Authorization header without logging or returning them.
 - **Container:** the provided `docker-compose.yml` runs with a read-only filesystem, `no-new-privileges` and no Linux capabilities.
 
 > Mounting the Docker socket gives the container root-equivalent access to the host. Only expose the UI to trusted users, and use `READ_ONLY=true` or a read-only account where writes are not needed.
@@ -400,6 +401,7 @@ All endpoints are under `/api` and require authentication: a session cookie (fro
 | GET / DELETE ✎ | `/api/alert/:id` | Alert details (context, events, decisions), or delete the alert. |
 | GET | `/api/allowlists` | Lists, items and tracked DDNS domains. |
 | POST ✎ | `/api/allowlists/add` · `/remove` · `/create` · `/delete` | Manage allowlists (`/delete` removes a whole list and its DDNS tracking). |
+| POST ✎ | `/api/allowlists/cloudflare` | Add the missing Cloudflare ranges and lift the bans touching them. Returns `{list, added, total, source, unbanErrors}`. |
 | GET | `/api/allowlists/check?ip=` | Check whether an IP is allowlisted. |
 | POST ✎ / DELETE ✎ | `/api/ddns/sync` · `/api/ddns?list=&domain=` | Resync, or stop tracking a domain. |
 | GET | `/api/history` | Daily statistics (long-term history). |
@@ -448,6 +450,7 @@ src/
   notify.js          notification channels, rules and log
   blocklists.js      blocklist import
   geo.js             server geolocation
+  cloudflare.js      official Cloudflare IP ranges
   metrics.js         Prometheus scraping
   settings.js        saved views (per page, default view)
   audit.js           audit log
@@ -572,7 +575,7 @@ The container runs with `cap_drop: ALL`, so it can only write to a `./data` fold
 
 | Version | Highlights |
 |---|---|
-| Unreleased | Security and reliability audit fixes: secrets bound to LAPI/channel origins, read-only mode applied to background jobs, safe login redirect, LAPI pagination and invalid-response handling, LAPI `console`/Docker `exec` fixes, broken feeds (ThreatFox key, Binary Defense URL, Avastel threshold), metrics history purge on source change, DDNS/CTI/report/statistics fixes, frontend load race/localStorage/modals/accessibility, automated `node --test` suite |
+| Unreleased | One-click allowlist of the Cloudflare IP ranges. Security and reliability audit fixes: secrets bound to LAPI/channel origins, read-only mode applied to background jobs, safe login redirect, LAPI pagination and invalid-response handling, LAPI `console`/Docker `exec` fixes, broken feeds (ThreatFox key, Binary Defense URL, Avastel threshold), metrics history purge on source change, DDNS/CTI/report/statistics fixes, frontend load race/localStorage/modals/accessibility, automated `node --test` suite |
 | 3.12.0 | Bug-fix release: LAPI cache, notifications, DDNS allowlists, blocklist renewal, weekly report, statistics and per-period metrics, filters and sorting. Interface: compact sidebar status, tables that fit the screen, stacked tables on phones, accessibility and contrast, complete English translation |
 | 3.11.0 | Security hardening: Docker actions limited to `ALLOWED_CONTAINERS`, outbound requests no longer follow redirects, per-account login lockout that also counts in-flight attempts, IPv4-mapped metadata URLs blocked, wider secret masking, `COOKIE_SECURE` option |
 | 3.10.3 | The refresh button waits for fresh LAPI data instead of returning the server cache |

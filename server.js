@@ -245,6 +245,7 @@ const routes = [
   ['GET', '/api/ipinfo', c => lapi.ipInfo(c.q.get('ip'))],
   ['GET', '/api/allowlists', () => allowlists.getAL()],
   ['POST', '/api/allowlists/add', async c => { const b = await c.body(); const r = await allowlists.add(b); c.audit({ list: b.list, value: b.value }); return r; }, true],
+  ['POST', '/api/allowlists/cloudflare', async c => { const r = await allowlists.addCloudflare(); c.audit({ list: r.list, added: r.added, source: r.source, unbanErrors: r.unbanErrors }); return r; }, true],
   ['POST', '/api/allowlists/remove', async c => { const b = await c.body(); await allowlists.remove(b); c.audit({ list: b.list, value: b.value }); return { ok: 1 }; }, true],
   ['POST', '/api/allowlists/create', async c => { const b = await c.body(); await allowlists.create(b); c.audit({ name: b.name }); return { ok: 1 }; }, true],
   ['POST', '/api/allowlists/delete', async c => { const b = await c.body(); const r = await allowlists.deleteList(b); c.audit({ name: b.name, ddnsRemoved: r.ddnsRemoved }); return r; }, true],

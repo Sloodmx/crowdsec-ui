@@ -73,6 +73,13 @@
     'Décisions actives sur cette IP': 'Active decisions on this IP', 'Aucune décision active': 'No active decisions', 'Alertes récentes de cette IP': 'Recent alerts from this IP', 'Plage': 'Range', 'Ajouter à l\'allowlist': 'Add to allowlist',
     // Allowlists
     'Ajouter à une allowlist': 'Add to an allowlist', 'Un nom de domaine est résolu automatiquement et son IP est gardée à jour dans la liste (DDNS). Les bans existants sur l\'IP ajoutée sont retirés.': 'A domain name is resolved automatically and its IP is kept up to date in the list (DDNS). Existing bans on the added IP are removed.',
+    'Autoriser les IP de Cloudflare': 'Allow Cloudflare IPs', 'Autoriser les IP de Cloudflare ?': 'Allow Cloudflare IPs?', 'Autoriser': 'Allow',
+    'Pour les sites derrière le proxy Cloudflare : évite qu\'une blocklist bannisse ses serveurs.': 'For sites behind the Cloudflare proxy: keeps a blocklist from banning its servers.',
+    'Les plages officielles IPv4 et IPv6 sont ajoutées à la liste « cloudflare » et les bans qui les touchent sont levés.': 'The official IPv4 and IPv6 ranges are added to the "cloudflare" list, and bans touching them are lifted.',
+    'À vérifier avant :': 'Check first:',
+    'ton bouncer et tes logs doivent voir la vraie IP du visiteur (CF-Connecting-IP ou X-Forwarded-For), pas celle de Cloudflare. Sinon, CrowdSec ne bloquera plus personne sur ces sites.': 'your bouncer and your logs must see the real visitor IP (CF-Connecting-IP or X-Forwarded-For), not the Cloudflare one. Otherwise CrowdSec will no longer block anyone on these sites.',
+    'plages ajoutées': 'ranges added', 'déjà à jour': 'already up to date', 'liste intégrée, Cloudflare injoignable': 'bundled list, Cloudflare unreachable',
+    'Certains bans n\'ont pas pu être levés (voir les logs du conteneur)': 'Some bans could not be lifted (see container logs)',
     'Nouvelle allowlist': 'New allowlist', 'Créer': 'Create', 'Vérifier une IP': 'Check an IP', 'Vérifier': 'Check', 'Domaines DDNS suivis': 'Tracked DDNS domains', 'Resynchroniser': 'Resync', 'Socket Docker introuvable : lecture seule (voir docker-compose.yml).': 'Docker socket not found: read-only (see docker-compose.yml).',
     'Description': 'Description', 'Expire': 'Expires', 'Ajouté': 'Added', 'Jamais': 'Never', 'Retirer': 'Remove', 'Domaine': 'Domain', 'Liste': 'List', 'IPs actuelles': 'Current IPs', 'Dernière vérif.': 'Last check', 'Supprimer': 'Delete', 'Expiration': 'Expiration',
     'Retirer de l\'allowlist ?': 'Remove from allowlist?', 'Arrêter le suivi DDNS ?': 'Stop DDNS tracking?', 'Action effectuée': 'Done', 'IP présente dans une allowlist': 'IP is in an allowlist', 'IP absente des allowlists': 'IP is not in any allowlist',
